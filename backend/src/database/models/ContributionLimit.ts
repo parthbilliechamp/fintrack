@@ -5,7 +5,8 @@ export interface IContributionLimit {
   userId: string;
   year: number;
   accountType: 'RRSP' | 'TFSA' | 'FHSA';
-  limit: number;
+  limit?: number;
+  limitCents: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,8 +39,13 @@ const contributionLimitSchema = new Schema<IContributionLimit>(
     },
     limit: {
       type: Number,
-      required: [true, 'Limit is required'],
       min: [0, 'Limit must be a non-negative number']
+    },
+    limitCents: {
+      type: Number,
+      required: [true, 'Limit is required'],
+      min: [0, 'Limit must be a non-negative number'],
+      validate: Number.isSafeInteger
     }
   },
   {
@@ -58,6 +64,8 @@ contributionLimitSchema.set('toJSON', {
   virtuals: true,
   transform: (_doc, ret: Record<string, any>) => {
     ret.id = ret._id;
+    ret.limit = (ret.limitCents ?? Math.round(ret.limit * 100)) / 100;
+    delete ret.limitCents;
     delete ret.__v;
     return ret;
   }

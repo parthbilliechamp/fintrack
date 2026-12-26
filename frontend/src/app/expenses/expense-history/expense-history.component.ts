@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewChild, ElementRef, AfterViewChecked, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewChecked, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -12,7 +12,8 @@ import { FormsModule } from '@angular/forms';
 import { Chart, registerables } from 'chart.js';
 import { ExpenseService } from '../../shared/services/expense.service';
 import { MonthlyAggregate, CategoryAggregate, ExpenseCategory } from '../../shared/interfaces/expense.interface';
-import { forkJoin } from 'rxjs';
+import { parseCalendarDate } from '../../shared/utils/calendar-date';
+import { forkJoin, Subject, take, takeUntil } from 'rxjs';
 
 Chart.register(...registerables);
 
@@ -39,11 +40,12 @@ interface MonthlyCategoryData {
     MatButtonToggleModule
   ]
 })
-export class ExpenseHistoryComponent implements OnInit, AfterViewChecked {
+export class ExpenseHistoryComponent implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('overallChart') overallChartRef!: ElementRef<HTMLCanvasElement>;
   @ViewChild('categoryBreakdownChart') categoryBreakdownChartRef!: ElementRef<HTMLCanvasElement>;
 
   loading = signal<boolean>(true);
+  private destroy$ = new Subject<void>();
   
   overallChart: Chart | null = null;
   categoryBreakdownChart: Chart | null = null;
@@ -83,14 +85,20 @@ export class ExpenseHistoryComponent implements OnInit, AfterViewChecked {
     }
   }
 
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+    this.destroyCharts();
+  }
+
   loadHistoryData(): void {
     this.loading.set(true);
-    this.chartsInitialized = false; // Reset so charts can be reinitialized after loading
+    this.destroyCharts();
 
     forkJoin({
       monthly: this.expenseService.getMonthlyAggregates(this.selectedYear),
       category: this.expenseService.getCategoryAggregates(this.selectedYear)
-    }).subscribe({
+    }).pipe(takeUntil(this.destroy$)).subscribe({
       next: ({ monthly, category }) => {
         this.monthlyData.set(monthly);
         this.categoryData.set(category);
@@ -107,25 +115,24 @@ export class ExpenseHistoryComponent implements OnInit, AfterViewChecked {
   private loadMonthlyCategoryData(): void {
     // Get category data for each month
     const months = this.getMonthsForYear();
-    const monthlyCategoryPromises: MonthlyCategoryData[] = [];
 
     // For now, we'll compute this from the expenses observable
-    this.expenseService.expenses$.subscribe(expenses => {
+    this.expenseService.expenses$.pipe(take(1)).subscribe(expenses => {
       const yearExpenses = expenses.filter(e => {
-        const date = new Date(e.date);
+        const date = parseCalendarDate(e.date);
         return date.getFullYear() === this.selectedYear;
       });
 
       const monthlyMap = new Map<string, { [key in ExpenseCategory]?: number }>();
 
       yearExpenses.forEach(expense => {
-        const date = new Date(expense.date);
+        const date = parseCalendarDate(expense.date);
         const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
         
         if (!monthlyMap.has(monthKey)) {
           monthlyMap.set(monthKey, {});
         }
-        
+
         const monthData = monthlyMap.get(monthKey)!;
         monthData[expense.category] = (monthData[expense.category] || 0) + expense.amount;
       });
@@ -140,6 +147,14 @@ export class ExpenseHistoryComponent implements OnInit, AfterViewChecked {
     });
   }
 
+  private destroyCharts(): void {
+    this.overallChart?.destroy();
+    this.categoryBreakdownChart?.destroy();
+    this.overallChart = null;
+    this.categoryBreakdownChart = null;
+    this.chartsInitialized = false;
+  }
+
   private getMonthsForYear(): string[] {
     return Array.from({ length: 12 }, (_, i) => 
       `${this.selectedYear}-${String(i + 1).padStart(2, '0')}`
@@ -147,16 +162,6 @@ export class ExpenseHistoryComponent implements OnInit, AfterViewChecked {
   }
 
   onYearChange(): void {
-    // Destroy existing charts before reloading
-    if (this.overallChart) {
-      this.overallChart.destroy();
-      this.overallChart = null;
-    }
-    if (this.categoryBreakdownChart) {
-      this.categoryBreakdownChart.destroy();
-      this.categoryBreakdownChart = null;
-    }
-    this.chartsInitialized = false;
     this.loadHistoryData();
   }
 

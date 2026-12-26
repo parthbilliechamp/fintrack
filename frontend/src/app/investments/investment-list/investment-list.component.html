@@ -52,18 +52,6 @@
         </mat-card-content>
       </mat-card>
 
-      <mat-card class="overview-stat-card overview-stat-card--year">
-        <mat-card-content>
-          <div class="stat-icon-wrap stat-icon-wrap--year">
-            <mat-icon>calendar_today</mat-icon>
-          </div>
-          <div class="stat-body">
-            <span class="stat-label">Invested This Year ({{ currentYear }})</span>
-            <span class="stat-value">{{ formatCurrency(totalYearInvested) }}</span>
-          </div>
-        </mat-card-content>
-      </mat-card>
-
       <mat-card class="overview-stat-card overview-stat-card--growth" [class.positive]="totalCurrent >= totalInvested" [class.negative]="totalCurrent < totalInvested">
         <mat-card-content>
           <div class="stat-icon-wrap" [class.stat-icon-wrap--positive]="totalCurrent >= totalInvested" [class.stat-icon-wrap--negative]="totalCurrent < totalInvested">
@@ -161,18 +149,6 @@
                     {{ formatPercentage(calculateGrowth(totalInvested, totalCurrent)) }}
                   </span>
                 </div>
-              </td>
-            </ng-container>
-
-            <ng-container matColumnDef="yearInvestedAmount">
-              <th mat-header-cell *matHeaderCellDef class="col-numeric">
-                <span class="th-content"><mat-icon>calendar_today</mat-icon> Invested {{ currentYear }}</span>
-              </th>
-              <td mat-cell *matCellDef="let investment" class="col-numeric">
-                <span class="currency-value currency-value--year">{{ formatCurrency(getYearInvested(investment)) }}</span>
-              </td>
-              <td mat-footer-cell *matFooterCellDef class="col-numeric">
-                <strong class="currency-value currency-value--year">{{ formatCurrency(totalYearInvested) }}</strong>
               </td>
             </ng-container>
 
@@ -280,19 +256,6 @@
                     {{ formatPercentage(calculateGrowth(totalInvested, totalCurrent)) }}
                   </span>
                 </div>
-              </td>
-            </ng-container>
-
-            <!-- Invested This Year -->
-            <ng-container matColumnDef="yearInvestedAmount">
-              <th mat-header-cell *matHeaderCellDef class="col-numeric">
-                <span class="th-content"><mat-icon>calendar_today</mat-icon> Invested {{ currentYear }}</span>
-              </th>
-              <td mat-cell *matCellDef="let investment" class="col-numeric">
-                <span class="currency-value currency-value--year">{{ formatCurrency(getYearInvested(investment)) }}</span>
-              </td>
-              <td mat-footer-cell *matFooterCellDef class="col-numeric">
-                <strong class="currency-value currency-value--year">{{ formatCurrency(totalYearInvested) }}</strong>
               </td>
             </ng-container>
 

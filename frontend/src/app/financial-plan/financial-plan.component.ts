@@ -314,10 +314,13 @@ export class FinancialPlanComponent implements OnInit {
   private computeDerivedData(plan: FinancialPlan): void {
     this.payPeriodsPerYear = plan.payPeriodsPerYear || 26;
     this.biweeklyIncome = plan.biweeklyIncomeAfterTax;
-    this.monthlyIncome = this.financialPlanService.biweeklyToMonthly(plan.biweeklyIncomeAfterTax);
+    this.monthlyIncome = this.financialPlanService.biweeklyToMonthly(
+      plan.biweeklyIncomeAfterTax,
+      this.payPeriodsPerYear
+    );
 
-    const toBiweekly = (monthly: number) => this.financialPlanService.monthlyToBiweekly(monthly);
-    const toMonthly = (biweekly: number) => this.financialPlanService.biweeklyToMonthly(biweekly);
+    const toBiweekly = (monthly: number) => this.financialPlanService.monthlyToBiweekly(monthly, this.payPeriodsPerYear);
+    const toMonthly = (biweekly: number) => this.financialPlanService.biweeklyToMonthly(biweekly, this.payPeriodsPerYear);
 
     // Salary breakdown (stored biweekly)
     this.salaryRows = plan.salaryBreakdown.map(item => ({

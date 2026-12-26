@@ -1,26 +1,23 @@
 import { Router, Request, Response } from 'express';
-import { Investment, ContributionLimit } from '../database/models';
+import { Contribution, Investment, ContributionLimit } from '../database/models';
 import logger from '../logger';
+import { requireAuth } from '../middleware/auth';
+import { toCents } from '../utils/money';
 
 const router = Router();
+router.use(requireAuth);
 
 function validateInvestmentAmounts(
   investedAmount: unknown,
-  currentValue: unknown,
-  yearInvestedAmount: unknown
+  currentValue: unknown
 ): string | null {
-  if (typeof investedAmount !== 'number' || investedAmount < 0) {
+  const investedCents = toCents(investedAmount);
+  const currentCents = toCents(currentValue);
+  if (investedCents === null || investedCents < 0) {
     return 'Total invested amount must be a non-negative number';
   }
-  if (typeof currentValue !== 'number' || currentValue < 0) {
+  if (currentCents === null || currentCents < 0) {
     return 'Current value must be a non-negative number';
-  }
-  const yearAmount = yearInvestedAmount === undefined ? 0 : yearInvestedAmount;
-  if (typeof yearAmount !== 'number' || yearAmount < 0) {
-    return 'Year invested amount must be a non-negative number';
-  }
-  if (yearAmount > investedAmount) {
-    return 'Year invested amount cannot exceed total invested amount';
   }
   return null;
 }
@@ -28,9 +25,9 @@ function validateInvestmentAmounts(
 // ============ INVESTMENT ACCOUNT ENDPOINTS ============
 
 // Get all investments for a user
-router.get('/:userId', async (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
     logger.debug('Fetching investments', { userId });
     const userInvestments = await Investment.find({ userId });
     logger.info('Investments fetched', { userId, count: userInvestments.length });
@@ -43,9 +40,9 @@ router.get('/:userId', async (req: Request, res: Response) => {
 
 // Get overall investment summary
 // NOTE: must be registered before '/:userId/:id' so 'summary' is not matched as an investment id
-router.get('/:userId/summary', async (req: Request, res: Response) => {
+router.get('/summary', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
 
     const [summaryResult, byAccountTypeResult] = await Promise.all([
       Investment.aggregate([
@@ -53,9 +50,12 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
         {
           $group: {
             _id: null,
-            totalInvested: { $sum: '$investedAmount' },
-            totalValue: { $sum: '$currentValue' },
-            totalYearInvested: { $sum: { $ifNull: ['$yearInvestedAmount', 0] } },
+            totalInvestedCents: {
+              $sum: { $ifNull: ['$investedAmountCents', { $round: [{ $multiply: ['$investedAmount', 100] }, 0] }] }
+            },
+            totalValueCents: {
+              $sum: { $ifNull: ['$currentValueCents', { $round: [{ $multiply: ['$currentValue', 100] }, 0] }] }
+            },
             count: { $sum: 1 }
           }
         }
@@ -65,28 +65,33 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
         {
           $group: {
             _id: '$accountType',
-            invested: { $sum: '$investedAmount' },
-            value: { $sum: '$currentValue' }
+            investedCents: {
+              $sum: { $ifNull: ['$investedAmountCents', { $round: [{ $multiply: ['$investedAmount', 100] }, 0] }] }
+            },
+            valueCents: {
+              $sum: { $ifNull: ['$currentValueCents', { $round: [{ $multiply: ['$currentValue', 100] }, 0] }] }
+            }
           }
         }
       ])
     ]);
 
-    const summary = summaryResult[0] || { totalInvested: 0, totalValue: 0, totalYearInvested: 0, count: 0 };
-    const growth = summary.totalValue - summary.totalInvested;
-    const growthPercentage = summary.totalInvested > 0 ? (growth / summary.totalInvested) * 100 : 0;
+    const totalInvested = (summaryResult[0]?.totalInvestedCents ?? 0) / 100;
+    const totalValue = (summaryResult[0]?.totalValueCents ?? 0) / 100;
+    const count = summaryResult[0]?.count ?? 0;
+    const growth = totalValue - totalInvested;
+    const growthPercentage = totalInvested > 0 ? (growth / totalInvested) * 100 : 0;
 
     const byAccountType: { [key: string]: { invested: number; value: number } } = {};
-    byAccountTypeResult.forEach((item: any) => {
-      byAccountType[item._id] = { invested: item.invested, value: item.value };
+    byAccountTypeResult.forEach((item: { _id: string; investedCents: number; valueCents: number }) => {
+      byAccountType[item._id] = { invested: item.investedCents / 100, value: item.valueCents / 100 };
     });
 
-    logger.debug('Investment summary retrieved', { userId, totalInvested: summary.totalInvested, totalValue: summary.totalValue, count: summary.count });
+    logger.debug('Investment summary retrieved', { userId, totalInvested, totalValue, count });
     res.status(200).json({
-      totalInvested: summary.totalInvested,
-      totalValue: summary.totalValue,
-      totalYearInvested: summary.totalYearInvested ?? 0,
-      count: summary.count,
+      totalInvested,
+      totalValue,
+      count,
       growth,
       growthPercentage,
       byAccountType
@@ -97,10 +102,79 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
   }
 });
 
-// Get investment by id
-router.get('/:userId/:id', async (req: Request, res: Response) => {
+router.get('/contributions', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const yearParam = req.query.year;
+    let year: number | undefined;
+    if (yearParam !== undefined) {
+      if (typeof yearParam !== 'string' || !/^\d{4}$/.test(yearParam)) {
+        res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Year must be a valid calendar year' });
+        return;
+      }
+      year = Number(yearParam);
+      if (year < 1900 || year > 2200) {
+        res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Year must be between 1900 and 2200' });
+        return;
+      }
+    }
+
+    const contributions = await Contribution.find({ userId, ...(year === undefined ? {} : { year }) })
+      .sort({ date: -1, createdAt: -1 });
+    res.status(200).json(contributions);
+  } catch (error) {
+    logger.error('Failed to fetch contributions', { error: (error as Error).message });
+    res.status(500).json({ error: 'Failed to fetch contributions' });
+  }
+});
+
+router.post('/contributions', async (req: Request, res: Response) => {
+  try {
+    const userId = req.session.userId!;
+    const { accountType, amount, date, description } = req.body;
+    const amountCents = toCents(amount);
+    if (!['RRSP', 'TFSA', 'FHSA'].includes(accountType)) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Account type must be RRSP, TFSA, or FHSA' });
+      return;
+    }
+    if (amountCents === null || amountCents <= 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Amount must be positive with at most two decimal places' });
+      return;
+    }
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Date must use YYYY-MM-DD format' });
+      return;
+    }
+    const contributionDate = new Date(`${date}T00:00:00.000Z`);
+    if (Number.isNaN(contributionDate.getTime()) || contributionDate.toISOString().slice(0, 10) !== date) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Date is invalid' });
+      return;
+    }
+    if (description !== undefined && (typeof description !== 'string' || description.trim().length > 120)) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Description must be 120 characters or fewer' });
+      return;
+    }
+
+    const contribution = await Contribution.create({
+      userId,
+      accountType,
+      year: contributionDate.getUTCFullYear(),
+      amountCents,
+      date: contributionDate,
+      ...(description?.trim() ? { description: description.trim() } : {})
+    });
+    res.status(201).json(contribution);
+  } catch (error) {
+    logger.error('Failed to create contribution', { error: (error as Error).message });
+    res.status(500).json({ error: 'Failed to create contribution' });
+  }
+});
+
+// Get investment by id
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const userId = req.session.userId!;
+    const { id } = req.params;
     logger.debug('Fetching investment by id', { userId, investmentId: id });
     const investment = await Investment.findOne({ _id: id, userId });
 
@@ -119,10 +193,10 @@ router.get('/:userId/:id', async (req: Request, res: Response) => {
 });
 
 // Create a new investment
-router.post('/:userId', async (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
-    const { accountName, accountType, investedAmount, currentValue, yearInvestedAmount } = req.body;
+    const userId = req.session.userId!;
+    const { accountName, accountType, investedAmount, currentValue } = req.body;
     logger.debug('Creating investment', { userId, accountType, accountName });
 
     // Validation
@@ -132,13 +206,17 @@ router.post('/:userId', async (req: Request, res: Response) => {
       return;
     }
 
-    const amountError = validateInvestmentAmounts(investedAmount, currentValue, yearInvestedAmount);
+    const investedAmountCents = toCents(investedAmount);
+    const currentValueCents = toCents(currentValue);
+    const amountError = validateInvestmentAmounts(investedAmount, currentValue);
     if (amountError) {
       res.status(400).json({ error: amountError });
       return;
     }
-
-    const normalizedYearInvested = yearInvestedAmount ?? 0;
+    if (investedAmountCents === null || currentValueCents === null) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Amounts must have at most two decimal places' });
+      return;
+    }
 
     // Validate account type
     if (!['RRSP', 'TFSA', 'FHSA', 'Savings'].includes(accountType)) {
@@ -156,9 +234,8 @@ router.post('/:userId', async (req: Request, res: Response) => {
       userId,
       accountName: accountName.trim(),
       accountType,
-      investedAmount,
-      currentValue,
-      yearInvestedAmount: normalizedYearInvested
+      investedAmountCents,
+      currentValueCents
     });
     await newInvestment.save();
 
@@ -171,15 +248,16 @@ router.post('/:userId', async (req: Request, res: Response) => {
 });
 
 // Update an investment
-router.put('/:userId/:id', async (req: Request, res: Response) => {
+router.put('/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
-    const { accountName, accountType, investedAmount, currentValue, yearInvestedAmount } = req.body;
+    const userId = req.session.userId!;
+    const { id } = req.params;
+    const { accountName, accountType, investedAmount, currentValue } = req.body;
     logger.debug('Updating investment', { userId, investmentId: id });
 
     // Validation
-    const VALID_ACCOUNT_TYPES = ['RRSP', 'TFSA', 'FHSA', 'Savings'];
-    if (!accountName || !accountType || investedAmount === undefined || currentValue === undefined || yearInvestedAmount === undefined) {
+    const VALID_ACCOUNT_TYPES = ['RRSP', 'TFSA', 'FHSA'];
+    if (!accountName || !accountType || investedAmount === undefined || currentValue === undefined) {
       logger.warn('Update investment failed: missing fields', { userId, investmentId: id });
       res.status(400).json({ error: 'Missing required fields' });
       return;
@@ -193,9 +271,15 @@ router.put('/:userId/:id', async (req: Request, res: Response) => {
       return;
     }
 
-    const amountError = validateInvestmentAmounts(investedAmount, currentValue, yearInvestedAmount);
+    const amountError = validateInvestmentAmounts(investedAmount, currentValue);
     if (amountError) {
       res.status(400).json({ error: amountError });
+      return;
+    }
+    const investedAmountCents = toCents(investedAmount);
+    const currentValueCents = toCents(currentValue);
+    if (investedAmountCents === null || currentValueCents === null) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Amounts must have at most two decimal places' });
       return;
     }
 
@@ -204,9 +288,8 @@ router.put('/:userId/:id', async (req: Request, res: Response) => {
       {
         accountName: accountName.trim(),
         accountType,
-        investedAmount,
-        currentValue,
-        yearInvestedAmount
+        investedAmountCents,
+        currentValueCents
       },
       { new: true }
     );
@@ -225,9 +308,10 @@ router.put('/:userId/:id', async (req: Request, res: Response) => {
 });
 
 // Delete an investment
-router.delete('/:userId/:id', async (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     logger.debug('Deleting investment', { userId, investmentId: id });
 
     const deletedInvestment = await Investment.findOneAndDelete({ _id: id, userId });
@@ -249,9 +333,9 @@ router.delete('/:userId/:id', async (req: Request, res: Response) => {
 // ============ CONTRIBUTION LIMITS ENDPOINTS ============
 
 // Get contribution limits for a user
-router.get('/:userId/limits/all', async (req: Request, res: Response) => {
+router.get('/limits/all', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
     logger.debug('Fetching contribution limits', { userId });
     const userLimits = await ContributionLimit.find({ userId });
     logger.info('Contribution limits fetched', { userId, count: userLimits.length });
@@ -263,13 +347,13 @@ router.get('/:userId/limits/all', async (req: Request, res: Response) => {
 });
 
 // Create contribution limit
-router.post('/:userId/limits', async (req: Request, res: Response) => {
+router.post('/limits', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
     const { year, accountType, limit } = req.body;
 
     // Validation
-    const VALID_ACCOUNT_TYPES = ['RRSP', 'TFSA', 'FHSA', 'Savings'];
+    const VALID_ACCOUNT_TYPES = ['RRSP', 'TFSA', 'FHSA'];
     if (!year || !accountType || limit === undefined) {
       res.status(400).json({ error: 'Missing required fields' });
       return;
@@ -282,8 +366,9 @@ router.post('/:userId/limits', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'Year must be a valid number between 2000 and 2100' });
       return;
     }
-    if (typeof limit !== 'number' || limit < 0) {
-      res.status(400).json({ error: 'Limit must be a non-negative number' });
+    const limitCents = toCents(limit);
+    if (limitCents === null || limitCents < 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Limit must be non-negative with at most two decimal places' });
       return;
     }
 
@@ -291,7 +376,7 @@ router.post('/:userId/limits', async (req: Request, res: Response) => {
       userId,
       year,
       accountType,
-      limit
+      limitCents
     });
     await newLimit.save();
 
@@ -309,9 +394,10 @@ router.post('/:userId/limits', async (req: Request, res: Response) => {
 });
 
 // Update contribution limit
-router.put('/:userId/limits/:id', async (req: Request, res: Response) => {
+router.put('/limits/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     const { year, accountType, limit } = req.body;
 
     // Validation
@@ -328,14 +414,15 @@ router.put('/:userId/limits/:id', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'Year must be a valid number between 2000 and 2100' });
       return;
     }
-    if (typeof limit !== 'number' || limit < 0) {
-      res.status(400).json({ error: 'Limit must be a non-negative number' });
+    const limitCents = toCents(limit);
+    if (limitCents === null || limitCents < 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Limit must be non-negative with at most two decimal places' });
       return;
     }
 
     const updatedLimit = await ContributionLimit.findOneAndUpdate(
       { _id: id, userId },
-      { year, accountType, limit },
+      { year, accountType, limitCents },
       { new: true }
     );
 
@@ -353,9 +440,10 @@ router.put('/:userId/limits/:id', async (req: Request, res: Response) => {
 });
 
 // Delete contribution limit
-router.delete('/:userId/limits/:id', async (req: Request, res: Response) => {
+router.delete('/limits/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     logger.debug('Deleting contribution limit', { userId, limitId: id });
 
     const deletedLimit = await ContributionLimit.findOneAndDelete({ _id: id, userId });
@@ -376,11 +464,14 @@ router.delete('/:userId/limits/:id', async (req: Request, res: Response) => {
 
 // ============ CONTRIBUTION STATUS ENDPOINTS ============
 
-// Get contribution status for a user (calculate used from total invested amounts)
-router.get('/:userId/limits/status', async (req: Request, res: Response) => {
+// Get contribution status from dated contribution records only.
+router.get('/limits/status', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
-    const year = req.query.year ? parseInt(req.query.year as string) : new Date().getFullYear();
+    const userId = req.session.userId!;
+    const yearParam = req.query.year;
+    const year = yearParam === undefined
+      ? new Date().getFullYear()
+      : typeof yearParam === 'string' && /^\d{4}$/.test(yearParam) ? Number(yearParam) : NaN;
 
     // Validate year
     if (isNaN(year) || year < 2000 || year > 2100) {
@@ -391,30 +482,29 @@ router.get('/:userId/limits/status', async (req: Request, res: Response) => {
     // Define all account types that have contribution limits
     const accountTypesWithLimits = ['RRSP', 'TFSA', 'FHSA'];
 
-    // Get contribution limits for this user and year
-    const yearLimits = await ContributionLimit.find({ userId, year });
+    const [yearLimits, contributionsByType] = await Promise.all([
+      ContributionLimit.find({ userId, year }).lean(),
+      Contribution.aggregate([
+        { $match: { userId, year } },
+        { $group: { _id: '$accountType', usedCents: { $sum: '$amountCents' } } }
+      ])
+    ]);
 
-    // Get investments for this user and calculate total invested by account type
-    const userInvestments = await Investment.find({ userId });
-
-    const currentYear = new Date().getFullYear();
-
-    // Calculate used amounts for all account types with limits
-    // "Used" is yearInvestedAmount for the current year, otherwise 0 for past/future years
     const result = accountTypesWithLimits.map(accountType => {
       const existingLimit = yearLimits.find(l => l.accountType === accountType);
-      const limit = existingLimit ? existingLimit.limit : 0;
-
-      const accountsOfType = userInvestments.filter(inv => inv.accountType === accountType);
-      const used = year === currentYear
-        ? accountsOfType.reduce((sum, inv) => sum + (inv.yearInvestedAmount ?? 0), 0)
+      const limitCents = existingLimit
+        ? existingLimit.limitCents ?? toCents(existingLimit.limit ?? 0) ?? 0
         : 0;
+      const usedCents = contributionsByType.find(item => item._id === accountType)?.usedCents ?? 0;
+      const limit = limitCents / 100;
+      const used = usedCents / 100;
 
       return {
         accountType,
         limit,
         used,
-        remaining: limit > 0 ? Math.max(0, limit - used) : 0
+        remaining: Math.max(0, limit - used),
+        overLimit: limit > 0 && used > limit
       };
     });
 
@@ -427,18 +517,21 @@ router.get('/:userId/limits/status', async (req: Request, res: Response) => {
 });
 
 // Get investment summary by account type
-router.get('/:userId/aggregates/by-account-type', async (req: Request, res: Response) => {
+router.get('/aggregates/by-account-type', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
 
     const result = await Investment.aggregate([
       { $match: { userId } },
       {
         $group: {
           _id: '$accountType',
-          totalInvested: { $sum: '$investedAmount' },
-          totalValue: { $sum: '$currentValue' },
-          totalYearInvested: { $sum: { $ifNull: ['$yearInvestedAmount', 0] } },
+          totalInvestedCents: {
+            $sum: { $ifNull: ['$investedAmountCents', { $round: [{ $multiply: ['$investedAmount', 100] }, 0] }] }
+          },
+          totalValueCents: {
+            $sum: { $ifNull: ['$currentValueCents', { $round: [{ $multiply: ['$currentValue', 100] }, 0] }] }
+          },
           count: { $sum: 1 }
         }
       },
@@ -446,16 +539,15 @@ router.get('/:userId/aggregates/by-account-type', async (req: Request, res: Resp
         $project: {
           _id: 0,
           accountType: '$_id',
-          totalInvested: 1,
-          totalValue: 1,
-          totalYearInvested: 1,
+          totalInvested: { $divide: ['$totalInvestedCents', 100] },
+          totalValue: { $divide: ['$totalValueCents', 100] },
           count: 1,
-          growth: { $subtract: ['$totalValue', '$totalInvested'] },
+          growth: { $divide: [{ $subtract: ['$totalValueCents', '$totalInvestedCents'] }, 100] },
           growthPercentage: {
             $cond: [
-              { $eq: ['$totalInvested', 0] },
+              { $eq: ['$totalInvestedCents', 0] },
               0,
-              { $multiply: [{ $divide: [{ $subtract: ['$totalValue', '$totalInvested'] }, '$totalInvested'] }, 100] }
+              { $multiply: [{ $divide: [{ $subtract: ['$totalValueCents', '$totalInvestedCents'] }, '$totalInvestedCents'] }, 100] }
             ]
           }
         }

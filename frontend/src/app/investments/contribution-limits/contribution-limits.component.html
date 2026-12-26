@@ -10,6 +10,7 @@
       <mat-card-title>Contribution Status for {{ currentYear }}</mat-card-title>
     </mat-card-header>
     <mat-card-content>
+      <p class="error-message" role="alert" *ngIf="limitError">{{ limitError }}</p>
       <table class="editable-limits-table">
         <thead>
           <tr>
@@ -29,12 +30,15 @@
             <td class="limit-cell" data-label="Limit">
               <mat-form-field appearance="outline" class="limit-input">
                 <span matPrefix>$&nbsp;</span>
-                <input matInput type="number" 
-                       [(ngModel)]="item.limit" 
-                       (blur)="onLimitChange(item)"
-                       (keyup.enter)="onLimitChange(item)"
+                <input matInput type="number" min="0" step="0.01"
+                       [(ngModel)]="item.limit"
+                       [name]="item.accountType + 'Limit'"
                        placeholder="0">
               </mat-form-field>
+              <button mat-stroked-button type="button" (click)="saveLimit(item)"
+                      [disabled]="savingLimitTypes.has(item.accountType)">
+                {{ savingLimitTypes.has(item.accountType) ? 'Saving…' : 'Save' }}
+              </button>
             </td>
             <td class="used-cell" data-label="Used">{{ formatCurrency(item.used) }}</td>
             <td class="remaining-cell" data-label="Remaining" [class.warning]="item.remaining < 0">
@@ -52,6 +56,48 @@
           </tr>
         </tbody>
       </table>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card class="limits-table-card contribution-entry-card">
+    <mat-card-header>
+      <mat-card-title>Record a Contribution</mat-card-title>
+    </mat-card-header>
+    <mat-card-content>
+      <form class="contribution-form" (ngSubmit)="recordContribution()">
+        <mat-form-field appearance="outline">
+          <mat-label>Account type</mat-label>
+          <mat-select [(ngModel)]="contributionAccountType" name="contributionAccountType">
+            <mat-option *ngFor="let type of accountTypes" [value]="type">{{ type }}</mat-option>
+          </mat-select>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Amount</mat-label>
+          <span matPrefix>$&nbsp;</span>
+          <input matInput type="number" min="0.01" step="0.01" required
+                 [(ngModel)]="contributionAmount" name="contributionAmount">
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Date</mat-label>
+          <input matInput type="date" required [(ngModel)]="contributionDate" name="contributionDate">
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Description (optional)</mat-label>
+          <input matInput maxlength="120" [(ngModel)]="contributionDescription" name="contributionDescription">
+        </mat-form-field>
+        <button mat-flat-button color="primary" type="submit" [disabled]="savingContribution">
+          {{ savingContribution ? 'Recording…' : 'Record contribution' }}
+        </button>
+      </form>
+      <p class="error-message" role="alert" *ngIf="contributionError">{{ contributionError }}</p>
+      <p *ngIf="!contributions.length && !contributionError">No recorded contributions for {{ currentYear }}.</p>
+      <div class="contribution-list" *ngIf="contributions.length">
+        <div class="contribution-row" *ngFor="let contribution of contributions">
+          <span>{{ contribution.date | date:'mediumDate':'UTC' }} · {{ contribution.accountType }}</span>
+          <span>{{ contribution.description || 'Contribution' }}</span>
+          <strong>{{ formatCurrency(contribution.amount) }}</strong>
+        </div>
+      </div>
     </mat-card-content>
   </mat-card>
 </div>

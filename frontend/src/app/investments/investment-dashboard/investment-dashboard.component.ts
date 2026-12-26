@@ -1,4 +1,12 @@
-import { Component, OnInit, ElementRef, ViewChild, AfterViewChecked, ViewEncapsulation } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  OnDestroy,
+  ElementRef,
+  ViewChild,
+  AfterViewChecked,
+  ViewEncapsulation
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -7,6 +15,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTabsModule } from '@angular/material/tabs';
 import { Chart } from 'chart.js/auto';
 import { InvestmentService } from '../../shared/services/investment.service';
+import { formatCad } from '../../shared/utils/currency';
 
 @Component({
   selector: 'app-investment-dashboard',
@@ -23,7 +32,7 @@ import { InvestmentService } from '../../shared/services/investment.service';
     MatTabsModule
   ]
 })
-export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
+export class InvestmentDashboardComponent implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('portfolioChart') portfolioChart!: ElementRef<HTMLCanvasElement>;
   @ViewChild('allocationChart') allocationChart!: ElementRef<HTMLCanvasElement>;
 
@@ -51,6 +60,11 @@ export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
     }
   }
 
+  ngOnDestroy(): void {
+    Object.values(this.charts).forEach(chart => chart.destroy());
+    this.charts = {};
+  }
+
   private loadInvestmentData(): void {
     // Get overall summary from backend
     this.investmentService.getInvestmentSummary().subscribe(data => {
@@ -71,7 +85,7 @@ export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
 
   private initializeCharts(): void {
     this.charts['portfolio'] = new Chart(this.portfolioChart.nativeElement, {
-      type: 'line',
+      type: 'bar',
       data: {
         labels: [],
         datasets: [
@@ -79,17 +93,15 @@ export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
             label: 'Invested',
             data: [],
             borderColor: '#6366f1',
-            backgroundColor: 'rgba(99, 102, 241, 0.12)',
-            tension: 0.35,
-            fill: true
+            backgroundColor: 'rgba(99, 102, 241, 0.75)',
+            borderRadius: 4
           },
           {
             label: 'Current Value',
             data: [],
             borderColor: '#059669',
-            backgroundColor: 'rgba(5, 150, 105, 0.12)',
-            tension: 0.35,
-            fill: true
+            backgroundColor: 'rgba(5, 150, 105, 0.75)',
+            borderRadius: 4
           }
         ]
       },
@@ -99,7 +111,7 @@ export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
         plugins: {
           title: {
             display: true,
-            text: 'Portfolio Growth Over Time',
+            text: 'Invested vs Current Value by Account Type',
             font: {
               size: 16,
               weight: 'bold'
@@ -202,10 +214,7 @@ export class InvestmentDashboardComponent implements OnInit, AfterViewChecked {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   formatPercentage(value: number): string {

@@ -12,6 +12,7 @@ import path from 'path';
 import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 import { User, Expense, Investment, ContributionLimit } from './models';
+import { toCents } from '../utils/money';
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/personal_finance_360';
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -58,6 +59,12 @@ function readJsonFile<T>(filename: string): T[] {
   }
   const data = fs.readFileSync(filePath, 'utf-8');
   return JSON.parse(data);
+}
+
+function requiredCents(amount: number, label: string): number {
+  const cents = toCents(amount);
+  if (cents === null) throw new Error(`${label} is not a valid amount with at most two decimal places`);
+  return cents;
 }
 
 async function migrateUsers(): Promise<number> {
@@ -118,7 +125,7 @@ async function migrateExpenses(): Promise<number> {
         category: expense.category,
         details: expense.details,
         date: new Date(expense.date),
-        amount: expense.amount
+        amountCents: requiredCents(expense.amount, `Expense ${expense.id}`)
       });
       await newExpense.save();
       migrated++;
@@ -149,8 +156,8 @@ async function migrateInvestments(): Promise<number> {
         userId: investment.userId,
         accountName: investment.accountName,
         accountType: investment.accountType,
-        investedAmount: investment.investedAmount,
-        currentValue: investment.currentValue,
+        investedAmountCents: requiredCents(investment.investedAmount, `Investment ${investment.id} invested amount`),
+        currentValueCents: requiredCents(investment.currentValue, `Investment ${investment.id} current value`),
         yearInvestedAmount: investment.yearInvestedAmount ?? 0
       });
       await newInvestment.save();
@@ -182,7 +189,7 @@ async function migrateContributionLimits(): Promise<number> {
         userId: limit.userId,
         year: limit.year,
         accountType: limit.accountType,
-        limit: limit.limit
+        limitCents: requiredCents(limit.limit, `Contribution limit ${limit.id}`)
       });
       await newLimit.save();
       migrated++;

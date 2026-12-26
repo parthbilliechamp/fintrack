@@ -21,6 +21,8 @@ dist/
 .angular/
 /.angular/cache
 */.angular/
+**/test-results/
+**/playwright-report/
 
 # ============================================
 # IDE and editors

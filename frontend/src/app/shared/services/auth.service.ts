@@ -1,35 +1,29 @@
-import { Injectable } from '@angular/core';
+import { Inject, Injectable, PLATFORM_ID } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable, tap, catchError, of } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, finalize, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 import { User } from '../interfaces/user.interface';
-import { LocalStorageService } from './local-storage.service';
 import { LoggerService, ContextLogger } from './logger.service';
+import { CsrfService } from './csrf.service';
 import { environment } from '../../../environments/environment';
 
 @Injectable({
   providedIn: 'root'
 })
 export class AuthService {
-  private readonly CURRENT_USER_KEY = 'currentUser';
   private readonly API_URL = `${environment.apiUrl}/auth`;
-  private currentUserSubject: BehaviorSubject<User | null>;
-  public currentUser$: Observable<User | null>;
+  private currentUserSubject = new BehaviorSubject<User | null>(null);
+  public currentUser$: Observable<User | null> = this.currentUserSubject.asObservable();
   private logger: ContextLogger;
+  private sessionRestore$?: Observable<User | null>;
 
   constructor(
     private http: HttpClient,
-    private localStorage: LocalStorageService,
-    private loggerService: LoggerService
+    private csrfService: CsrfService,
+    private loggerService: LoggerService,
+    @Inject(PLATFORM_ID) private platformId: object
   ) {
     this.logger = this.loggerService.createContextLogger('AuthService');
-    this.currentUserSubject = new BehaviorSubject<User | null>(
-      this.localStorage.getItem(this.CURRENT_USER_KEY)
-    );
-    this.currentUser$ = this.currentUserSubject.asObservable();
-    
-    if (this.currentUserSubject.value) {
-      this.logger.info('User session restored from storage', { userId: this.currentUserSubject.value.id });
-    }
   }
 
   isAuthenticated(): boolean {
@@ -40,40 +34,76 @@ export class AuthService {
     return this.currentUserSubject.value;
   }
 
+  restoreSession(): Observable<User | null> {
+    if (!isPlatformBrowser(this.platformId)) {
+      return of(null);
+    }
+    if (this.currentUserSubject.value) {
+      return of(this.currentUserSubject.value);
+    }
+    if (!this.sessionRestore$) {
+      this.sessionRestore$ = this.http.get<User>(`${this.API_URL}/session`).pipe(
+        tap(user => this.currentUserSubject.next(user)),
+        map(user => user),
+        catchError(error => {
+          if (error.status === 401) {
+            this.currentUserSubject.next(null);
+            return of(null);
+          }
+          return throwError(() => error);
+        }),
+        shareReplay({ bufferSize: 1, refCount: false })
+      );
+    }
+    return this.sessionRestore$;
+  }
+
   register(user: Omit<User, 'id'>): Observable<User> {
-    this.logger.debug('Registration attempt', { email: user.email, name: user.name });
-    return this.http.post<User>(`${this.API_URL}/register`, user).pipe(
+    return this.csrfService.refresh().pipe(
+      switchMap(() => this.http.post<User>(`${this.API_URL}/register`, user)),
+      switchMap(registeredUser => this.csrfService.refresh().pipe(map(() => registeredUser))),
       tap(registeredUser => {
-        this.logger.info('User registered successfully', { userId: registeredUser.id, email: registeredUser.email });
-        this.localStorage.setItem(this.CURRENT_USER_KEY, registeredUser);
         this.currentUserSubject.next(registeredUser);
+        this.sessionRestore$ = of(registeredUser);
+        this.logger.info('User registered successfully', { userId: registeredUser.id });
       }),
       catchError(error => {
-        this.logger.error('Registration failed', { email: user.email, error: error.message });
-        throw error;
+        this.logger.error('Registration failed', { status: error.status });
+        return throwError(() => error);
       })
     );
   }
 
   login(email: string, password: string): Observable<User> {
-    this.logger.debug('Login attempt', { email });
-    return this.http.post<User>(`${this.API_URL}/login`, { email, password }).pipe(
+    return this.csrfService.refresh().pipe(
+      switchMap(() => this.http.post<User>(`${this.API_URL}/login`, { email, password })),
+      switchMap(user => this.csrfService.refresh().pipe(map(() => user))),
       tap(user => {
-        this.logger.info('User logged in successfully', { userId: user.id, email: user.email });
-        this.localStorage.setItem(this.CURRENT_USER_KEY, user);
         this.currentUserSubject.next(user);
+        this.sessionRestore$ = of(user);
+        this.logger.info('User logged in successfully', { userId: user.id });
       }),
       catchError(error => {
-        this.logger.error('Login failed', { email, error: error.message });
-        throw error;
+        this.logger.error('Login failed', { status: error.status });
+        return throwError(() => error);
       })
     );
   }
 
-  logout(): void {
-    const user = this.currentUserSubject.value;
-    this.logger.info('User logged out', { userId: user?.id });
-    this.localStorage.removeItem(this.CURRENT_USER_KEY);
-    this.currentUserSubject.next(null);
+  logout(): Observable<void> {
+    return this.csrfService.refresh().pipe(
+      switchMap(() => this.http.post<void>(`${this.API_URL}/logout`, {})),
+      map(() => undefined),
+      tap(() => this.logger.info('User logged out')),
+      catchError(error => {
+        this.logger.error('Logout failed', { status: error.status });
+        return throwError(() => error);
+      }),
+      finalize(() => {
+        this.currentUserSubject.next(null);
+        this.sessionRestore$ = undefined;
+        this.csrfService.clear();
+      })
+    );
   }
 }

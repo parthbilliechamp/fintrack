@@ -23,7 +23,7 @@ export class ErrorInterceptor implements HttpInterceptor {
       catchError((error: HttpErrorResponse) => {
         let errorMessage = 'An unexpected error occurred';
 
-        if (error.error instanceof ErrorEvent) {
+        if (typeof ErrorEvent !== 'undefined' && error.error instanceof ErrorEvent) {
           // Client-side error
           errorMessage = `Error: ${error.error.message}`;
         } else {
@@ -51,8 +51,8 @@ export class ErrorInterceptor implements HttpInterceptor {
           panelClass: ['error-snackbar']
         });
 
-        console.error('HTTP Error:', error);
-        return throwError(() => new Error(errorMessage));
+        console.error('HTTP Error:', error.status, errorMessage);
+        return throwError(() => error);
       })
     );
   }

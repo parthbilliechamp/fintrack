@@ -1,7 +1,12 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { BehaviorSubject, Observable, map, tap, catchError } from 'rxjs';
-import { Investment, ContributionLimit } from '../interfaces/investment.interface';
+import {
+  Contribution,
+  ContributionLimit,
+  ContributionStatus,
+  Investment
+} from '../interfaces/investment.interface';
 import { AuthService } from './auth.service';
 import { LoggerService, ContextLogger } from './logger.service';
 import { environment } from '../../../environments/environment';
@@ -51,7 +56,7 @@ export class InvestmentService {
     this.logger.debug('Loading investment data from server');
 
     // Load investments
-    this.http.get<Investment[]>(`${this.API_URL}/${user.id}`).pipe(
+    this.http.get<Investment[]>(this.API_URL).pipe(
       tap(investments => {
         this.logger.info('Investments loaded', { count: investments.length });
         this.investmentsSubject.next(investments);
@@ -64,7 +69,7 @@ export class InvestmentService {
     ).subscribe();
 
     // Load contribution limits
-    this.http.get<ContributionLimit[]>(`${this.API_URL}/${user.id}/limits/all`).pipe(
+    this.http.get<ContributionLimit[]>(`${this.API_URL}/limits/all`).pipe(
       tap(limits => {
         this.logger.info('Contribution limits loaded', { count: limits.length });
         this.contributionLimitsSubject.next(limits);
@@ -91,7 +96,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Adding investment', { accountType: investment.accountType, accountName: investment.accountName });
-    return this.http.post<Investment>(`${this.API_URL}/${user.id}`, investment).pipe(
+    return this.http.post<Investment>(this.API_URL, investment).pipe(
       tap(newInvestment => {
         this.logger.info('Investment added successfully', { investmentId: newInvestment.id });
         const investments = this.investmentsSubject.value;
@@ -113,7 +118,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Updating investment', { investmentId: id });
-    return this.http.put<Investment>(`${this.API_URL}/${user.id}/${id}`, investment).pipe(
+    return this.http.put<Investment>(`${this.API_URL}/${id}`, investment).pipe(
       tap(updatedInvestment => {
         this.logger.info('Investment updated successfully', { investmentId: id });
         const investments = this.investmentsSubject.value;
@@ -138,7 +143,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Deleting investment', { investmentId: id });
-    return this.http.delete(`${this.API_URL}/${user.id}/${id}`).pipe(
+    return this.http.delete(`${this.API_URL}/${id}`).pipe(
       tap(() => {
         this.logger.info('Investment deleted successfully', { investmentId: id });
         const investments = this.investmentsSubject.value;
@@ -162,7 +167,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Adding contribution limit', { year: limit.year, accountType: limit.accountType });
-    return this.http.post<ContributionLimit>(`${this.API_URL}/${user.id}/limits`, limit).pipe(
+    return this.http.post<ContributionLimit>(`${this.API_URL}/limits`, limit).pipe(
       tap(newLimit => {
         this.logger.info('Contribution limit added successfully', { limitId: newLimit.id });
         const limits = this.contributionLimitsSubject.value;
@@ -184,7 +189,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Updating contribution limit', { limitId: id });
-    return this.http.put<ContributionLimit>(`${this.API_URL}/${user.id}/limits/${id}`, limit).pipe(
+    return this.http.put<ContributionLimit>(`${this.API_URL}/limits/${id}`, limit).pipe(
       tap(updatedLimit => {
         this.logger.info('Contribution limit updated successfully', { limitId: id });
         const limits = this.contributionLimitsSubject.value;
@@ -209,7 +214,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Deleting contribution limit', { limitId: id });
-    return this.http.delete(`${this.API_URL}/${user.id}/limits/${id}`).pipe(
+    return this.http.delete(`${this.API_URL}/limits/${id}`).pipe(
       tap(() => {
         this.logger.info('Contribution limit deleted successfully', { limitId: id });
         const limits = this.contributionLimitsSubject.value;
@@ -240,7 +245,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Fetching investment aggregates by account type');
-    return this.http.get<any[]>(`${this.API_URL}/${user.id}/aggregates/by-account-type`).pipe(
+    return this.http.get<any[]>(`${this.API_URL}/aggregates/by-account-type`).pipe(
       tap(data => this.logger.debug('Investment aggregates received', { count: data.length })),
       catchError(error => {
         this.logger.error('Error getting investment aggregates', error);
@@ -258,7 +263,7 @@ export class InvestmentService {
     }
 
     this.logger.debug('Fetching investment summary');
-    return this.http.get<any>(`${this.API_URL}/${user.id}/summary`).pipe(
+    return this.http.get<any>(`${this.API_URL}/summary`).pipe(
       tap(data => this.logger.debug('Investment summary received', { totalValue: data.totalValue })),
       catchError(error => {
         this.logger.error('Error getting investment summary', error);
@@ -269,10 +274,11 @@ export class InvestmentService {
 
   // Get contribution status from backend
   getContributionStatus(year: number): Observable<Array<{
-    accountType: string;
+    accountType: ContributionStatus['accountType'];
     limit: number;
     used: number;
     remaining: number;
+    overLimit: boolean;
   }>> {
     const user = this.authService.getCurrentUser();
     if (!user) {
@@ -281,15 +287,28 @@ export class InvestmentService {
     }
 
     this.logger.debug('Fetching contribution status', { year });
-    return this.http.get<Array<{
-      accountType: string;
-      limit: number;
-      used: number;
-      remaining: number;
-    }>>(`${this.API_URL}/${user.id}/limits/status?year=${year}`).pipe(
+    return this.http.get<ContributionStatus[]>(`${this.API_URL}/limits/status?year=${year}`).pipe(
       tap(data => this.logger.debug('Contribution status received', { accountTypes: data.length })),
       catchError(error => {
         this.logger.error('Error getting contribution status', error);
+        throw error;
+      })
+    );
+  }
+
+  getContributions(year: number): Observable<Contribution[]> {
+    return this.http.get<Contribution[]>(`${this.API_URL}/contributions?year=${year}`).pipe(
+      catchError(error => {
+        this.logger.error('Error getting contributions', error);
+        throw error;
+      })
+    );
+  }
+
+  addContribution(contribution: Pick<Contribution, 'accountType' | 'amount' | 'date'> & { description?: string }): Observable<Contribution> {
+    return this.http.post<Contribution>(`${this.API_URL}/contributions`, contribution).pipe(
+      catchError(error => {
+        this.logger.error('Error adding contribution', error);
         throw error;
       })
     );

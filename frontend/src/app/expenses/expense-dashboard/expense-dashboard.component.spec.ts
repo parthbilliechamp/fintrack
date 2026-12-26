@@ -1,4 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+import { ExpenseService } from '../../shared/services/expense.service';
 import { ExpenseDashboardComponent } from './expense-dashboard.component';
 
 describe('ExpenseDashboardComponent', () => {
@@ -7,7 +11,19 @@ describe('ExpenseDashboardComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [ExpenseDashboardComponent]
+      imports: [ExpenseDashboardComponent],
+      providers: [
+        provideHttpClient(),
+        provideRouter([]),
+        {
+          provide: ExpenseService,
+          useValue: {
+            getExpenseSummary: () => of({ total: 0, count: 0, average: 0, byCategory: [] }),
+            getMonthlyAggregates: () => of([]),
+            getCategoryAggregates: () => of([])
+          }
+        }
+      ]
     })
     .compileComponents();
     

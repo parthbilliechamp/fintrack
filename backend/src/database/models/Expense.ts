@@ -6,7 +6,8 @@ export interface IExpense {
   category: 'Dine' | 'Grocery' | 'Personal';
   details: string;
   date: Date;
-  amount: number;
+  amount?: number;
+  amountCents: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,7 +36,8 @@ const expenseSchema = new Schema<IExpense>(
       type: String,
       required: [true, 'Details are required'],
       trim: true,
-      minlength: [1, 'Details cannot be empty']
+      minlength: [1, 'Details cannot be empty'],
+      maxlength: [200, 'Details cannot exceed 200 characters']
     },
     date: {
       type: Date,
@@ -43,8 +45,12 @@ const expenseSchema = new Schema<IExpense>(
     },
     amount: {
       type: Number,
-      required: [true, 'Amount is required'],
-      min: [0.01, 'Amount must be a positive number']
+      min: [0, 'Amount must be non-negative']
+    },
+    amountCents: {
+      type: Number,
+      min: [1, 'Amount must be positive'],
+      validate: Number.isSafeInteger
     }
   },
   {
@@ -62,6 +68,8 @@ expenseSchema.set('toJSON', {
   virtuals: true,
   transform: (_doc, ret: Record<string, any>) => {
     ret.id = ret._id;
+    ret.amount = (ret.amountCents ?? Math.round(ret.amount * 100)) / 100;
+    delete ret.amountCents;
     // Return date as ISO string to maintain API compatibility
     ret.date = ret.date instanceof Date ? ret.date.toISOString() : ret.date;
     delete ret.__v;

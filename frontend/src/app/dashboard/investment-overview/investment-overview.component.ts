@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { InvestmentService } from '../../shared/services/investment.service';
+import { formatCad } from '../../shared/utils/currency';
 
 @Component({
   selector: 'app-investment-overview',
@@ -90,10 +91,7 @@ export class InvestmentOverviewComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   formatPercentage(value: number): string {

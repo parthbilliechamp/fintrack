@@ -30,7 +30,7 @@ A comprehensive personal finance management application built with Angular and N
 
 ### Investment Tracking
 - 💹 Monitor investment portfolio performance
-- 📉 Track contribution limits (RRSP, TFSA, FHSA, etc.)
+- 📉 Record dated RRSP, TFSA, and FHSA contributions against annual limits
 - 📊 View investment allocation and growth
 
 ### Dashboard & Analytics
@@ -57,25 +57,21 @@ A comprehensive personal finance management application built with Angular and N
 - **Runtime:** Node.js
 - **Framework:** Express.js
 - **Language:** TypeScript
-- **Data Storage:** JSON file-based storage
+- **Data Storage:** MongoDB with Mongoose
+- **Authentication:** HTTP-only server-side sessions with CSRF protection
+- **Backend tests:** Vitest, Supertest, and isolated in-memory MongoDB
 
 ## 📁 Project Structure
 
 ```
 fintrack/
 ├── backend/                    # Node.js/Express API server
-│   ├── data/                   # JSON data files
-│   │   ├── contributionLimits.json
-│   │   ├── expenses.json
-│   │   ├── investments.json
-│   │   └── users.json
 │   ├── src/
 │   │   ├── index.ts           # Server entry point
-│   │   ├── storage.ts         # Data storage utilities
+│   │   ├── app.ts             # Express app and middleware
+│   │   ├── database/          # Mongoose models and migrations
+│   │   ├── middleware/        # Authentication and CSRF
 │   │   └── routes/            # API route handlers
-│   │       ├── auth.ts
-│   │       ├── expenses.ts
-│   │       └── investments.ts
 │   ├── package.json
 │   └── tsconfig.json
 │
@@ -120,9 +116,9 @@ fintrack/
 
 Before you begin, ensure you have the following installed:
 
-- **Node.js** (v18 or higher) - [Download](https://nodejs.org/)
+- **Node.js** 20 LTS - [Download](https://nodejs.org/)
 - **npm** (v9 or higher) - Comes with Node.js
-- **Angular CLI** (v19) - Install globally: `npm install -g @angular/cli`
+- **MongoDB** (local instance for development)
 
 ## 🚀 Installation
 
@@ -134,34 +130,40 @@ Before you begin, ensure you have the following installed:
 
 2. **Install backend dependencies**
    ```bash
-   cd backend
-   npm install
+   npm --prefix backend install
    ```
 
 3. **Install frontend dependencies**
    ```bash
-   cd ../frontend
-   npm install
+   npm --prefix frontend install
    ```
+
+4. **Configure the backend**
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
+   Set `MONGODB_URI`, `SESSION_SECRET` (at least 32 random characters), and
+   `CORS_ORIGINS` for the frontend origin. Example values are for local
+   development only. Production requires a secure cookie and explicit frontend
+   origin; do not use the development session secret.
 
 ## 🏃 Running the Application
 
 ### Start the Backend Server
 
 ```bash
-cd backend
-npm run dev
+npm --prefix backend run dev
 ```
 
-The API server will start at `http://localhost:3000`
+The API server will start at `http://localhost:3000`. MongoDB must be running
+and the backend environment variables must be configured.
 
 ### Start the Frontend Development Server
 
 In a new terminal:
 
 ```bash
-cd frontend
-npm start
+npm --prefix frontend start
 ```
 
 The Angular application will be available at `http://localhost:4200`
@@ -170,16 +172,45 @@ The Angular application will be available at `http://localhost:4200`
 
 **Backend:**
 ```bash
-cd backend
-npm run build
-npm start
+npm --prefix backend run build
+npm --prefix backend start
 ```
 
 **Frontend:**
 ```bash
-cd frontend
-npm run build
+npm --prefix frontend run build
 ```
+
+### Tests
+
+```bash
+# Backend integration tests use mongodb-memory-server and ignore MONGODB_URI.
+npm --prefix backend test
+
+# Frontend unit tests require Chrome/ChromeHeadless.
+npm --prefix frontend test -- --watch=false --browsers=ChromeHeadless
+
+# Uses an ephemeral MongoDB by default; E2E_MONGODB_URI may select a disposable test DB.
+npm --prefix frontend run test:e2e
+```
+
+Playwright rejects database URIs whose database name does not contain `test` or
+`e2e`. CI runs E2E tests against a disposable MongoDB service.
+
+### Money storage migration
+
+New monetary values are stored as integer cents while the API continues to
+accept and return dollar amounts. Existing dollar fields are retained for
+rollback. Review the read-only conversion report before applying:
+
+```bash
+npm --prefix backend run db:migrate-money
+MONGODB_URI=mongodb://localhost:27017/personal_finance_360 npm --prefix backend run db:migrate-money -- --apply
+```
+
+The apply command requires an explicit database URI. Back up persistent data
+and verify the dry-run before applying. Do not apply to production without the
+approved backup and release procedure.
 
 ## 🔌 API Endpoints
 
@@ -188,6 +219,8 @@ npm run build
 |--------|----------|-------------|
 | POST | `/api/auth/register` | Register a new user |
 | POST | `/api/auth/login` | User login |
+| GET | `/api/auth/session` | Restore the current session |
+| POST | `/api/auth/logout` | End the current session |
 
 ### Expenses
 | Method | Endpoint | Description |
@@ -204,6 +237,9 @@ npm run build
 | POST | `/api/investments` | Create a new investment |
 | PUT | `/api/investments/:id` | Update an investment |
 | DELETE | `/api/investments/:id` | Delete an investment |
+| POST | `/api/investments/contributions` | Record a dated contribution |
+| GET | `/api/investments/contributions?year=YYYY` | List contributions for a year |
+| GET | `/api/investments/limits/status?year=YYYY` | Get annual contribution usage |
 
 ### Health Check
 | Method | Endpoint | Description |

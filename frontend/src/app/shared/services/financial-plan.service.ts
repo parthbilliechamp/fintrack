@@ -89,16 +89,14 @@ export class FinancialPlanService {
     );
   }
 
-  /** Biweekly pay periods per calendar month (2 paychecks per month). */
-  public static readonly PAY_PERIODS_PER_MONTH = 2;
+  public static readonly PAY_PERIODS_PER_YEAR = 26;
+  public static readonly MONTHS_PER_YEAR = 12;
 
-  /** Convert monthly → biweekly (monthly / 2). */
-  public monthlyToBiweekly(monthlyAmount: number): number {
-    return monthlyAmount / FinancialPlanService.PAY_PERIODS_PER_MONTH;
+  public monthlyToBiweekly(monthlyAmount: number, payPeriodsPerYear = FinancialPlanService.PAY_PERIODS_PER_YEAR): number {
+    return monthlyAmount * payPeriodsPerYear / FinancialPlanService.MONTHS_PER_YEAR;
   }
 
-  /** Convert biweekly → monthly (biweekly × 2). */
-  public biweeklyToMonthly(biweeklyAmount: number): number {
-    return biweeklyAmount * FinancialPlanService.PAY_PERIODS_PER_MONTH;
+  public biweeklyToMonthly(biweeklyAmount: number, payPeriodsPerYear = FinancialPlanService.PAY_PERIODS_PER_YEAR): number {
+    return biweeklyAmount * FinancialPlanService.MONTHS_PER_YEAR / payPeriodsPerYear;
   }
 }

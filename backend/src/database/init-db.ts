@@ -35,7 +35,11 @@ const collectionSchemas = {
     validator: {
       $jsonSchema: {
         bsonType: 'object',
-        required: ['_id', 'userId', 'category', 'details', 'date', 'amount'],
+        required: ['_id', 'userId', 'category', 'details', 'date'],
+        anyOf: [
+          { required: ['amount'] },
+          { required: ['amountCents'] }
+        ],
         properties: {
           _id: { bsonType: 'string' },
           userId: { bsonType: 'string', description: 'Reference to users._id' },
@@ -46,6 +50,7 @@ const collectionSchemas = {
           details: { bsonType: 'string', description: 'Expense description' },
           date: { bsonType: 'date', description: 'Expense date' },
           amount: { bsonType: 'number', minimum: 0, description: 'Expense amount' },
+          amountCents: { bsonType: 'number', minimum: 1, multipleOf: 1, description: 'Expense amount in cents' },
           createdAt: { bsonType: 'date' },
           updatedAt: { bsonType: 'date' }
         }
@@ -56,7 +61,11 @@ const collectionSchemas = {
     validator: {
       $jsonSchema: {
         bsonType: 'object',
-        required: ['_id', 'userId', 'accountName', 'accountType', 'investedAmount', 'currentValue', 'yearInvestedAmount'],
+        required: ['_id', 'userId', 'accountName', 'accountType', 'yearInvestedAmount'],
+        allOf: [
+          { anyOf: [{ required: ['investedAmount'] }, { required: ['investedAmountCents'] }] },
+          { anyOf: [{ required: ['currentValue'] }, { required: ['currentValueCents'] }] }
+        ],
         properties: {
           _id: { bsonType: 'string' },
           userId: { bsonType: 'string', description: 'Reference to users._id' },
@@ -67,6 +76,8 @@ const collectionSchemas = {
           },
           investedAmount: { bsonType: 'number', minimum: 0, description: 'Total invested till date' },
           currentValue: { bsonType: 'number', minimum: 0, description: 'Total current value till date' },
+          investedAmountCents: { bsonType: 'number', minimum: 0, multipleOf: 1 },
+          currentValueCents: { bsonType: 'number', minimum: 0, multipleOf: 1 },
           yearInvestedAmount: { bsonType: 'number', minimum: 0, description: 'Invested amount for the current year' },
           createdAt: { bsonType: 'date' },
           updatedAt: { bsonType: 'date' }
@@ -78,7 +89,11 @@ const collectionSchemas = {
     validator: {
       $jsonSchema: {
         bsonType: 'object',
-        required: ['_id', 'userId', 'year', 'accountType', 'limit'],
+        required: ['_id', 'userId', 'year', 'accountType'],
+        anyOf: [
+          { required: ['limit'] },
+          { required: ['limitCents'] }
+        ],
         properties: {
           _id: { bsonType: 'string' },
           userId: { bsonType: 'string', description: 'Reference to users._id' },
@@ -88,8 +103,28 @@ const collectionSchemas = {
             description: 'Account type'
           },
           limit: { bsonType: 'number', minimum: 0, description: 'Contribution limit' },
+          limitCents: { bsonType: 'number', minimum: 0, multipleOf: 1 },
           createdAt: { bsonType: 'date' },
           updatedAt: { bsonType: 'date' }
+        },
+        contributions: {
+          validator: {
+            $jsonSchema: {
+              bsonType: 'object',
+              required: ['_id', 'userId', 'accountType', 'year', 'amountCents', 'date'],
+              properties: {
+                _id: { bsonType: 'string' },
+                userId: { bsonType: 'string' },
+                accountType: { enum: ['RRSP', 'TFSA', 'FHSA'] },
+                year: { bsonType: 'number', minimum: 1900, maximum: 2200 },
+                amountCents: { bsonType: 'number', minimum: 1, multipleOf: 1 },
+                date: { bsonType: 'date' },
+                description: { bsonType: 'string', maxLength: 120 },
+                createdAt: { bsonType: 'date' },
+                updatedAt: { bsonType: 'date' }
+              }
+            }
+          }
         }
       }
     }
@@ -113,6 +148,9 @@ const indexDefinitions: Record<string, Array<{ key: Record<string, 1 | -1>; opti
   contributionlimits: [
     { key: { userId: 1, year: 1 }, options: { name: 'userId_year' } },
     { key: { userId: 1, year: 1, accountType: 1 }, options: { unique: true, name: 'userId_year_accountType_unique' } }
+  ],
+  contributions: [
+    { key: { userId: 1, year: 1, accountType: 1, date: 1 }, options: { name: 'userId_year_type_date' } }
   ]
 };
 

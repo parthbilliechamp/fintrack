@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
 import { ExpenseFormComponent } from './expense-form.component';
 
 describe('ExpenseFormComponent', () => {
@@ -7,7 +9,8 @@ describe('ExpenseFormComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [ExpenseFormComponent]
+      imports: [ExpenseFormComponent],
+      providers: [provideHttpClient(), provideRouter([])]
     })
     .compileComponents();
     

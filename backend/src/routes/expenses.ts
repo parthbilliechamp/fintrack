@@ -1,34 +1,59 @@
 import { Router, Request, Response } from 'express';
 import { Expense } from '../database/models';
 import logger from '../logger';
+import { requireAuth } from '../middleware/auth';
+import { toCents } from '../utils/money';
 
 const router = Router();
+router.use(requireAuth);
 
-// Get monthly aggregates for a user (MUST be before /:userId/:id route)
-router.get('/:userId/aggregates/monthly', async (req: Request, res: Response) => {
+function parseQueryInteger(value: unknown): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function dateFilterFor(req: Request): Record<string, Date> | undefined | null {
+  const year = parseQueryInteger(req.query.year);
+  const month = parseQueryInteger(req.query.month);
+  if (year === null || month === null) return null;
+  if (year !== undefined && (year < 1900 || year > 2200)) return null;
+  if (month !== undefined && (month < 1 || month > 12)) return null;
+  if (year === undefined && month === undefined) return undefined;
+
+  const resolvedYear = year ?? new Date().getFullYear();
+  const startMonth = month === undefined ? 0 : month - 1;
+  return {
+    $gte: new Date(Date.UTC(resolvedYear, startMonth, 1)),
+    $lt: month === undefined
+      ? new Date(Date.UTC(resolvedYear + 1, 0, 1))
+      : new Date(Date.UTC(resolvedYear, startMonth + 1, 1))
+  };
+}
+
+function parseExpenseDate(value: unknown): Date | null {
+  if (typeof value !== 'string') return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Keep fixed paths before /:id so they are not interpreted as expense IDs.
+router.get('/aggregates/monthly', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
-    const { year, month } = req.query;
-    
-    // Build date filter
-    const dateFilter: any = {};
-    if (year) {
-      const yearNum = parseInt(year as string);
-      dateFilter.$gte = new Date(yearNum, month ? parseInt(month as string) : 0, 1);
-      dateFilter.$lt = month 
-        ? new Date(yearNum, parseInt(month as string) + 1, 1)
-        : new Date(yearNum + 1, 0, 1);
-    } else if (month) {
-      const currentYear = new Date().getFullYear();
-      const monthNum = parseInt(month as string);
-      dateFilter.$gte = new Date(currentYear, monthNum, 1);
-      dateFilter.$lt = new Date(currentYear, monthNum + 1, 1);
+    const userId = req.session.userId!;
+    const dateFilter = dateFilterFor(req);
+    if (dateFilter === null) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Year or month is invalid' });
+      return;
     }
 
-    const matchStage: any = { userId };
-    if (Object.keys(dateFilter).length > 0) {
-      matchStage.date = dateFilter;
-    }
+    const matchStage = { userId, ...(dateFilter ? { date: dateFilter } : {}) };
 
     const result = await Expense.aggregate([
       { $match: matchStage },
@@ -38,7 +63,11 @@ router.get('/:userId/aggregates/monthly', async (req: Request, res: Response) =>
             year: { $year: '$date' },
             month: { $month: '$date' }
           },
-          total: { $sum: '$amount' },
+          totalCents: {
+            $sum: {
+              $ifNull: ['$amountCents', { $round: [{ $multiply: ['$amount', 100] }, 0] }]
+            }
+          },
           count: { $sum: 1 }
         }
       },
@@ -52,7 +81,7 @@ router.get('/:userId/aggregates/monthly', async (req: Request, res: Response) =>
               { $cond: [{ $lt: ['$_id.month', 10] }, { $concat: ['0', { $toString: '$_id.month' }] }, { $toString: '$_id.month' }] }
             ]
           },
-          total: 1,
+          total: { $divide: ['$totalCents', 100] },
           count: 1
         }
       },
@@ -68,37 +97,27 @@ router.get('/:userId/aggregates/monthly', async (req: Request, res: Response) =>
 });
 
 // Get category aggregates for a user (MUST be before /:userId/:id route)
-router.get('/:userId/aggregates/category', async (req: Request, res: Response) => {
+router.get('/aggregates/category', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
-    const { year, month } = req.query;
-    
-    // Build date filter
-    const dateFilter: any = {};
-    if (year) {
-      const yearNum = parseInt(year as string);
-      dateFilter.$gte = new Date(yearNum, month ? parseInt(month as string) : 0, 1);
-      dateFilter.$lt = month 
-        ? new Date(yearNum, parseInt(month as string) + 1, 1)
-        : new Date(yearNum + 1, 0, 1);
-    } else if (month) {
-      const currentYear = new Date().getFullYear();
-      const monthNum = parseInt(month as string);
-      dateFilter.$gte = new Date(currentYear, monthNum, 1);
-      dateFilter.$lt = new Date(currentYear, monthNum + 1, 1);
+    const userId = req.session.userId!;
+    const dateFilter = dateFilterFor(req);
+    if (dateFilter === null) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Year or month is invalid' });
+      return;
     }
 
-    const matchStage: any = { userId };
-    if (Object.keys(dateFilter).length > 0) {
-      matchStage.date = dateFilter;
-    }
+    const matchStage = { userId, ...(dateFilter ? { date: dateFilter } : {}) };
 
     const result = await Expense.aggregate([
       { $match: matchStage },
       {
         $group: {
           _id: '$category',
-          total: { $sum: '$amount' },
+          totalCents: {
+            $sum: {
+              $ifNull: ['$amountCents', { $round: [{ $multiply: ['$amount', 100] }, 0] }]
+            }
+          },
           count: { $sum: 1 }
         }
       },
@@ -106,7 +125,7 @@ router.get('/:userId/aggregates/category', async (req: Request, res: Response) =
         $project: {
           _id: 0,
           category: '$_id',
-          total: 1,
+          total: { $divide: ['$totalCents', 100] },
           count: 1
         }
       }
@@ -121,30 +140,16 @@ router.get('/:userId/aggregates/category', async (req: Request, res: Response) =
 });
 
 // Get expense summary (totals, averages, etc.) (MUST be before /:userId/:id route)
-router.get('/:userId/summary', async (req: Request, res: Response) => {
+router.get('/summary', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
-    const { year, month } = req.query;
-    
-    // Build date filter
-    const dateFilter: any = {};
-    if (year) {
-      const yearNum = parseInt(year as string);
-      dateFilter.$gte = new Date(yearNum, month ? parseInt(month as string) : 0, 1);
-      dateFilter.$lt = month 
-        ? new Date(yearNum, parseInt(month as string) + 1, 1)
-        : new Date(yearNum + 1, 0, 1);
-    } else if (month) {
-      const currentYear = new Date().getFullYear();
-      const monthNum = parseInt(month as string);
-      dateFilter.$gte = new Date(currentYear, monthNum, 1);
-      dateFilter.$lt = new Date(currentYear, monthNum + 1, 1);
+    const userId = req.session.userId!;
+    const dateFilter = dateFilterFor(req);
+    if (dateFilter === null) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Year or month is invalid' });
+      return;
     }
 
-    const matchStage: any = { userId };
-    if (Object.keys(dateFilter).length > 0) {
-      matchStage.date = dateFilter;
-    }
+    const matchStage = { userId, ...(dateFilter ? { date: dateFilter } : {}) };
 
     // Get summary with category breakdown
     const [summaryResult, categoryResult] = await Promise.all([
@@ -153,9 +158,17 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
         {
           $group: {
             _id: null,
-            total: { $sum: '$amount' },
+            totalCents: {
+              $sum: {
+                $ifNull: ['$amountCents', { $round: [{ $multiply: ['$amount', 100] }, 0] }]
+              }
+            },
             count: { $sum: 1 },
-            average: { $avg: '$amount' }
+            averageCents: {
+              $avg: {
+                $ifNull: ['$amountCents', { $round: [{ $multiply: ['$amount', 100] }, 0] }]
+              }
+            }
           }
         }
       ]),
@@ -164,17 +177,32 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
         {
           $group: {
             _id: '$category',
-            total: { $sum: '$amount' }
+            totalCents: {
+              $sum: {
+                $ifNull: ['$amountCents', { $round: [{ $multiply: ['$amount', 100] }, 0] }]
+              }
+            },
+            count: { $sum: 1 }
           }
         }
       ])
     ]);
 
-    const summary = summaryResult[0] || { total: 0, count: 0, average: 0 };
-    const byCategory: { [key: string]: number } = {};
-    categoryResult.forEach((cat: any) => {
-      byCategory[cat._id] = cat.total;
-    });
+    const summary = summaryResult[0]
+      ? {
+          total: summaryResult[0].totalCents / 100,
+          count: summaryResult[0].count,
+          average: summaryResult[0].averageCents / 100
+        }
+      : { total: 0, count: 0, average: 0 };
+    const byCategory = categoryResult.map((cat: { _id: string; totalCents: number; count: number }) => ({
+      category: cat._id,
+      total: cat.totalCents / 100,
+      count: cat.count,
+      percentage: summary.total > 0
+        ? (cat.totalCents / 100 / summary.total) * 100
+        : 0
+    }));
 
     logger.debug('Expense summary retrieved', { userId, total: summary.total, count: summary.count });
     res.status(200).json({
@@ -189,10 +217,10 @@ router.get('/:userId/summary', async (req: Request, res: Response) => {
   }
 });
 
-// Get all expenses for a user
-router.get('/:userId', async (req: Request, res: Response) => {
+// Get all expenses for the authenticated user
+router.get('/', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
     logger.debug('Fetching expenses', { userId });
     const userExpenses = await Expense.find({ userId }).sort({ date: -1 });
     logger.info('Expenses fetched', { userId, count: userExpenses.length });
@@ -204,9 +232,10 @@ router.get('/:userId', async (req: Request, res: Response) => {
 });
 
 // Get expense by id
-router.get('/:userId/:id', async (req: Request, res: Response) => {
+router.get('/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     logger.debug('Fetching expense by id', { userId, expenseId: id });
     const expense = await Expense.findOne({ _id: id, userId });
 
@@ -225,9 +254,9 @@ router.get('/:userId/:id', async (req: Request, res: Response) => {
 });
 
 // Create a new expense
-router.post('/:userId', async (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const userId = req.session.userId!;
     const { category, details, date, amount } = req.body;
     logger.debug('Creating expense', { userId, category, amount });
 
@@ -245,21 +274,22 @@ router.post('/:userId', async (req: Request, res: Response) => {
     }
 
     // Validate amount
-    if (typeof amount !== 'number' || amount <= 0) {
-      res.status(400).json({ error: 'Amount must be a positive number' });
+    const amountCents = toCents(amount);
+    if (amountCents === null || amountCents <= 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Amount must be a positive value with at most two decimal places' });
       return;
     }
 
     // Validate date format (ISO string)
-    const dateObj = new Date(date);
-    if (isNaN(dateObj.getTime())) {
+    const dateObj = parseExpenseDate(date);
+    if (!dateObj) {
       res.status(400).json({ error: 'Invalid date format. Use ISO 8601 format (YYYY-MM-DD)' });
       return;
     }
 
     // Validate details is not empty
-    if (typeof details !== 'string' || details.trim().length === 0) {
-      res.status(400).json({ error: 'Details cannot be empty' });
+    if (typeof details !== 'string' || details.trim().length === 0 || details.trim().length > 200) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Details must be between 1 and 200 characters' });
       return;
     }
 
@@ -268,7 +298,7 @@ router.post('/:userId', async (req: Request, res: Response) => {
       category,
       details,
       date: dateObj,
-      amount
+      amountCents
     });
     await newExpense.save();
 
@@ -281,9 +311,10 @@ router.post('/:userId', async (req: Request, res: Response) => {
 });
 
 // Update an expense
-router.put('/:userId/:id', async (req: Request, res: Response) => {
+router.put('/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     const { category, details, date, amount } = req.body;
     logger.debug('Updating expense', { userId, expenseId: id });
 
@@ -301,27 +332,28 @@ router.put('/:userId/:id', async (req: Request, res: Response) => {
     }
 
     // Validate amount
-    if (typeof amount !== 'number' || amount <= 0) {
-      res.status(400).json({ error: 'Amount must be a positive number' });
+    const amountCents = toCents(amount);
+    if (amountCents === null || amountCents <= 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Amount must be a positive value with at most two decimal places' });
       return;
     }
 
     // Validate date format
-    const dateObj = new Date(date);
-    if (isNaN(dateObj.getTime())) {
+    const dateObj = parseExpenseDate(date);
+    if (!dateObj) {
       res.status(400).json({ error: 'Invalid date format. Use ISO 8601 format (YYYY-MM-DD)' });
       return;
     }
 
     // Validate details is not empty
-    if (typeof details !== 'string' || details.trim().length === 0) {
-      res.status(400).json({ error: 'Details cannot be empty' });
+    if (typeof details !== 'string' || details.trim().length === 0 || details.trim().length > 200) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Details must be between 1 and 200 characters' });
       return;
     }
 
     const updatedExpense = await Expense.findOneAndUpdate(
       { _id: id, userId },
-      { category, details, date: dateObj, amount },
+      { category, details, date: dateObj, amountCents },
       { new: true }
     );
 
@@ -340,9 +372,10 @@ router.put('/:userId/:id', async (req: Request, res: Response) => {
 });
 
 // Delete an expense
-router.delete('/:userId/:id', async (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   try {
-    const { userId, id } = req.params;
+    const userId = req.session.userId!;
+    const { id } = req.params;
     logger.debug('Deleting expense', { userId, expenseId: id });
 
     const deletedExpense = await Expense.findOneAndDelete({ _id: id, userId });

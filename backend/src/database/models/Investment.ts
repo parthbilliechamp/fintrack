@@ -5,9 +5,11 @@ export interface IInvestment {
   userId: string;
   accountName: string;
   accountType: 'RRSP' | 'TFSA' | 'FHSA' | 'Savings';
-  investedAmount: number;
-  currentValue: number;
-  yearInvestedAmount: number;
+  investedAmount?: number;
+  currentValue?: number;
+  investedAmountCents: number;
+  currentValueCents: number;
+  yearInvestedAmount?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,13 +42,21 @@ const investmentSchema = new Schema<IInvestment>(
     },
     investedAmount: {
       type: Number,
-      required: [true, 'Invested amount is required'],
       min: [0, 'Invested amount must be a non-negative number']
     },
     currentValue: {
       type: Number,
-      required: [true, 'Current value is required'],
       min: [0, 'Current value must be a non-negative number']
+    },
+    investedAmountCents: {
+      type: Number,
+      min: [0, 'Invested amount must be non-negative'],
+      validate: Number.isSafeInteger
+    },
+    currentValueCents: {
+      type: Number,
+      min: [0, 'Current value must be non-negative'],
+      validate: Number.isSafeInteger
     },
     yearInvestedAmount: {
       type: Number,
@@ -69,6 +79,11 @@ investmentSchema.set('toJSON', {
   virtuals: true,
   transform: (_doc, ret: Record<string, any>) => {
     ret.id = ret._id;
+    ret.investedAmount = (ret.investedAmountCents ?? Math.round(ret.investedAmount * 100)) / 100;
+    ret.currentValue = (ret.currentValueCents ?? Math.round(ret.currentValue * 100)) / 100;
+    delete ret.investedAmountCents;
+    delete ret.currentValueCents;
+    delete ret.yearInvestedAmount;
     delete ret.__v;
     return ret;
   }

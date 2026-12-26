@@ -11,7 +11,8 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatIconModule } from '@angular/material/icon';
 import { Subject, takeUntil } from 'rxjs';
 import { InvestmentService } from '../../shared/services/investment.service';
-import { ContributionLimit } from '../../shared/interfaces/investment.interface';
+import { Contribution, ContributionLimit } from '../../shared/interfaces/investment.interface';
+import { formatCad } from '../../shared/utils/currency';
 
 interface LimitRow {
   accountType: string;
@@ -19,6 +20,7 @@ interface LimitRow {
   used: number;
   remaining: number;
   limitId?: string;
+  overLimit?: boolean;
 }
 
 @Component({
@@ -43,6 +45,15 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
   accountTypes = ['RRSP', 'TFSA', 'FHSA'];
   currentYear: number;
   limitRows: LimitRow[] = [];
+  contributions: Contribution[] = [];
+  contributionDate = this.getLocalDateString();
+  contributionAccountType: 'RRSP' | 'TFSA' | 'FHSA' = 'TFSA';
+  contributionAmount: number | null = null;
+  contributionDescription = '';
+  contributionError = '';
+  savingContribution = false;
+  limitError = '';
+  savingLimitTypes = new Set<string>();
   private contributionLimits: ContributionLimit[] = [];
   private destroy$ = new Subject<void>();
 
@@ -55,20 +66,22 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
     this.initializeLimitRows();
   }
 
+  private getLocalDateString(): string {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${month}-${day}`;
+  }
+
   ngOnInit(): void {
     // Subscribe to contribution limits first - this will trigger loadContributionStatus when limits are loaded
     this.investmentService.contributionLimits$.pipe(takeUntil(this.destroy$)).subscribe(limits => {
-      console.log('Contribution limits loaded:', limits);
       this.contributionLimits = limits;
       this.updateLimitRowsFromLimits();
-      // Load contribution status after limits are loaded so we can set limitIds
       this.loadContributionStatus();
     });
     
-    // Subscribe to investment changes to reload contribution status
-    this.investmentService.investments$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.loadContributionStatus();
-    });
+    this.loadContributions();
   }
 
   ngOnDestroy(): void {
@@ -88,31 +101,37 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
   loadContributionStatus(): void {
     this.investmentService.getContributionStatus(this.currentYear)
       .subscribe(status => {
-        console.log('Contribution status loaded:', status);
-        // Update used values from status, but also sync limits and find limitIds
         status.forEach(s => {
           const row = this.limitRows.find(r => r.accountType === s.accountType);
           if (row) {
             row.used = s.used;
             row.limit = s.limit;
-            row.remaining = s.limit > 0 ? s.limit - s.used : 0;
-            
-            // Find and set the limitId from contributionLimits
+            row.overLimit = s.overLimit;
+            row.remaining = s.overLimit ? -(s.used - s.limit) : s.remaining;
             const existingLimit = this.contributionLimits.find(
               l => l.year === this.currentYear && l.accountType === s.accountType
             );
-            if (existingLimit) {
-              row.limitId = existingLimit.id;
-              console.log(`Found limitId for ${row.accountType}:`, row.limitId);
-            }
+            row.limitId = existingLimit?.id;
           }
         });
       });
   }
 
+  private loadContributions(): void {
+    this.investmentService.getContributions(this.currentYear)
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: contributions => {
+          this.contributions = contributions;
+        },
+        error: () => {
+          this.contributionError = 'Contributions could not be loaded. Please try again.';
+        }
+      });
+  }
+
   private updateLimitRowsFromLimits(): void {
     const yearLimits = this.contributionLimits.filter(l => l.year === this.currentYear);
-    console.log('Updating limit rows from limits:', yearLimits);
     
     this.limitRows.forEach(row => {
       const existingLimit = yearLimits.find(l => l.accountType === row.accountType);
@@ -120,40 +139,36 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
         row.limit = existingLimit.limit;
         row.limitId = existingLimit.id;
         row.remaining = row.limit - row.used;
-        console.log(`Set limitId for ${row.accountType}:`, row.limitId);
       }
     });
   }
 
-  onLimitChange(item: LimitRow): void {
-    // Update remaining value immediately
-    item.remaining = item.limit - item.used;
-    
-    console.log('onLimitChange called:', { accountType: item.accountType, limit: item.limit, limitId: item.limitId });
-    
+  saveLimit(item: LimitRow): void {
+    if (this.savingLimitTypes.has(item.accountType) || !Number.isFinite(item.limit) || item.limit < 0) return;
+    this.limitError = '';
+    this.savingLimitTypes.add(item.accountType);
+    const finishSave = () => this.savingLimitTypes.delete(item.accountType);
     if (item.limitId) {
-      // Update existing limit using the stored limitId
-      console.log('Updating existing limit with id:', item.limitId);
       this.investmentService.updateContributionLimit(item.limitId, {
         year: this.currentYear,
         accountType: item.accountType as 'RRSP' | 'TFSA' | 'FHSA',
         limit: item.limit
       }).subscribe({
         next: (updatedLimit) => {
-          console.log('Limit updated successfully:', updatedLimit);
-          // Update the local contributionLimits cache
           const index = this.contributionLimits.findIndex(l => l.id === item.limitId);
           if (index !== -1) {
             this.contributionLimits[index].limit = item.limit;
           }
+          item.remaining = item.limit - item.used;
+          item.overLimit = item.limit > 0 && item.used > item.limit;
+          finishSave();
         },
-        error: (error) => {
-          console.error('Error updating limit:', error);
+        error: () => {
+          this.limitError = 'The contribution limit could not be saved. Please try again.';
+          finishSave();
         }
       });
     } else if (item.limit > 0) {
-      // Create new limit
-      console.log('Creating new limit for:', item.accountType);
       this.investmentService.addContributionLimit({
         year: this.currentYear,
         accountType: item.accountType as 'RRSP' | 'TFSA' | 'FHSA',
@@ -161,15 +176,49 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
       }).subscribe({
         next: (newLimit) => {
           item.limitId = newLimit.id;
-          console.log('Limit created successfully:', newLimit);
-          // Add to local contributionLimits cache
           this.contributionLimits.push(newLimit);
+          item.remaining = item.limit - item.used;
+          item.overLimit = item.limit > 0 && item.used > item.limit;
+          finishSave();
         },
-        error: (error) => {
-          console.error('Error creating limit:', error);
+        error: () => {
+          this.limitError = 'The contribution limit could not be saved. Please try again.';
+          finishSave();
         }
       });
+    } else {
+      finishSave();
     }
+  }
+
+  recordContribution(): void {
+    if (this.savingContribution) return;
+    this.contributionError = '';
+    if (!this.contributionAmount || this.contributionAmount <= 0 || !this.contributionDate) {
+      this.contributionError = 'Enter a positive amount and a valid date.';
+      return;
+    }
+    this.savingContribution = true;
+    this.investmentService.addContribution({
+      accountType: this.contributionAccountType,
+      amount: this.contributionAmount,
+      date: this.contributionDate,
+      ...(this.contributionDescription.trim() ? { description: this.contributionDescription.trim() } : {})
+    }).subscribe({
+      next: contribution => {
+        if (contribution.year === this.currentYear) {
+          this.contributions = [contribution, ...this.contributions];
+          this.loadContributionStatus();
+        }
+        this.contributionAmount = null;
+        this.contributionDescription = '';
+        this.savingContribution = false;
+      },
+      error: () => {
+        this.contributionError = 'The contribution could not be recorded. Please try again.';
+        this.savingContribution = false;
+      }
+    });
   }
 
   calculateProgress(used: number, limit: number): number {
@@ -178,10 +227,7 @@ export class ContributionLimitsComponent implements OnInit, OnDestroy {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   formatPercentage(value: number): string {

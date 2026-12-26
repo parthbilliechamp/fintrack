@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { RouterModule } from '@angular/router';
 import { ExpenseService } from '../../shared/services/expense.service';
+import { formatCad } from '../../shared/utils/currency';
 
 @Component({
   selector: 'app-expense-overview',
@@ -76,10 +77,7 @@ export class ExpenseOverviewComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   calculatePercentageOfTotal(amount: number): number {

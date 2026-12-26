@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { FinancialPlan } from '../database/models';
 import logger from '../logger';
+import { requireAuth } from '../middleware/auth';
+import { toCents } from '../utils/money';
 
 const router = Router();
-
-const PLAN_ID = 'default';
+router.use(requireAuth);
 
 type PlanSection = 'salaryBreakdown' | 'monthlyInvestments' | 'etfAllocation' | 'monthlyExpenses';
 
@@ -25,22 +26,20 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isNonNegativeNumber(value: unknown): value is number {
-  return typeof value === 'number' && !isNaN(value) && value >= 0;
-}
-
 const SECTION_VALIDATORS: Record<PlanSection, (body: any) => ValidationResult> = {
   salaryBreakdown: (body) => {
     const { label, amount } = body;
     if (!isNonEmptyString(label)) return { valid: false, error: 'Label is required' };
-    if (!isNonNegativeNumber(amount)) return { valid: false, error: 'Amount must be a non-negative number' };
-    return { valid: true, data: { label: label.trim(), amount } };
+    const amountCents = toCents(amount);
+    if (amountCents === null || amountCents < 0) return { valid: false, error: 'Amount must be non-negative with at most two decimal places' };
+    return { valid: true, data: { label: label.trim(), amountCents } };
   },
   monthlyInvestments: (body) => {
     const { label, monthlyAmount, rowType, category, subCategory, subSubCategory, contributionSource, sortOrder } = body;
     if (!isNonEmptyString(label)) return { valid: false, error: 'Label is required' };
-    if (!isNonNegativeNumber(monthlyAmount)) return { valid: false, error: 'Monthly amount must be a non-negative number' };
-    const data: Record<string, unknown> = { label: label.trim(), monthlyAmount };
+    const monthlyAmountCents = toCents(monthlyAmount);
+    if (monthlyAmountCents === null || monthlyAmountCents < 0) return { valid: false, error: 'Monthly amount must be non-negative with at most two decimal places' };
+    const data: Record<string, unknown> = { label: label.trim(), monthlyAmountCents };
     if (rowType) data.rowType = rowType;
     if (category) data.category = category.trim();
     if (subCategory) data.subCategory = subCategory.trim();
@@ -55,20 +54,21 @@ const SECTION_VALIDATORS: Record<PlanSection, (body: any) => ValidationResult> =
     if (typeof targetPercent !== 'number' || isNaN(targetPercent) || targetPercent < 0 || targetPercent > 100) {
       return { valid: false, error: 'Target percent must be between 0 and 100' };
     }
-    const resolvedBiweekly = typeof biweeklyAmount === 'number' ? biweeklyAmount : undefined;
-    const resolvedMonthly = typeof monthlyAmount === 'number'
-      ? monthlyAmount
-      : resolvedBiweekly !== undefined
-        ? resolvedBiweekly * 2
-        : NaN;
-    if (!isNonNegativeNumber(resolvedMonthly)) {
-      return { valid: false, error: 'Monthly amount must be a non-negative number' };
+    const resolvedBiweeklyCents = biweeklyAmount === undefined ? undefined : toCents(biweeklyAmount);
+    const resolvedMonthlyCents = monthlyAmount === undefined
+      ? resolvedBiweeklyCents === undefined || resolvedBiweeklyCents === null
+        ? null
+        : resolvedBiweeklyCents * 2
+      : toCents(monthlyAmount);
+    if (resolvedMonthlyCents === null || resolvedMonthlyCents < 0 ||
+        (biweeklyAmount !== undefined && (resolvedBiweeklyCents == null || resolvedBiweeklyCents < 0))) {
+      return { valid: false, error: 'ETF amounts must be non-negative with at most two decimal places' };
     }
     const data: Record<string, unknown> = {
       ticker: ticker.trim(),
       targetPercent,
-      monthlyAmount: resolvedMonthly,
-      biweeklyAmount: resolvedBiweekly ?? resolvedMonthly / 2
+      monthlyAmountCents: resolvedMonthlyCents,
+      biweeklyAmountCents: resolvedBiweeklyCents ?? Math.round(resolvedMonthlyCents / 2)
     };
     if (rowType) data.rowType = rowType;
     if (accountCategory) data.accountCategory = accountCategory.trim();
@@ -79,8 +79,9 @@ const SECTION_VALIDATORS: Record<PlanSection, (body: any) => ValidationResult> =
   monthlyExpenses: (body) => {
     const { label, monthlyAmount } = body;
     if (!isNonEmptyString(label)) return { valid: false, error: 'Label is required' };
-    if (!isNonNegativeNumber(monthlyAmount)) return { valid: false, error: 'Monthly amount must be a non-negative number' };
-    return { valid: true, data: { label: label.trim(), monthlyAmount } };
+    const monthlyAmountCents = toCents(monthlyAmount);
+    if (monthlyAmountCents === null || monthlyAmountCents < 0) return { valid: false, error: 'Monthly amount must be non-negative with at most two decimal places' };
+    return { valid: true, data: { label: label.trim(), monthlyAmountCents } };
   }
 };
 
@@ -88,18 +89,33 @@ function isValidSection(section: string): section is PlanSection {
   return (VALID_SECTIONS as string[]).includes(section);
 }
 
-// Get the singleton financial plan
-router.get('/', async (_req: Request, res: Response) => {
+async function getOrCreatePlan(userId: string) {
   try {
-    logger.debug('Fetching financial plan');
-    const plan = await FinancialPlan.findById(PLAN_ID);
+    return await FinancialPlan.findOneAndUpdate(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          biweeklyIncomeAfterTaxCents: 0,
+          payPeriodsPerYear: 26,
+          salaryBreakdown: [],
+          monthlyInvestments: [],
+          etfAllocation: [],
+          monthlyExpenses: []
+        }
+      },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    );
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000) throw error;
+    return FinancialPlan.findOne({ userId });
+  }
+}
 
-    if (!plan) {
-      logger.warn('Financial plan not found');
-      res.status(404).json({ error: 'Financial plan not found' });
-      return;
-    }
-
+router.get('/', async (req: Request, res: Response) => {
+  try {
+    const plan = await getOrCreatePlan(req.session.userId!);
+    if (!plan) throw new Error('Unable to create financial plan');
     res.status(200).json(plan);
   } catch (error) {
     logger.error('Failed to fetch financial plan', { error: (error as Error).message });
@@ -112,14 +128,17 @@ router.put('/settings', async (req: Request, res: Response) => {
   try {
     const { biweeklyIncomeAfterTax } = req.body;
 
-    if (!isNonNegativeNumber(biweeklyIncomeAfterTax)) {
-      res.status(400).json({ error: 'Biweekly income after tax must be a non-negative number' });
+    const biweeklyIncomeAfterTaxCents = toCents(biweeklyIncomeAfterTax);
+    if (biweeklyIncomeAfterTaxCents === null || biweeklyIncomeAfterTaxCents < 0) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Biweekly income must be non-negative with at most two decimal places' });
       return;
     }
 
-    const plan = await FinancialPlan.findByIdAndUpdate(
-      PLAN_ID,
-      { biweeklyIncomeAfterTax },
+    const userId = req.session.userId!;
+    await getOrCreatePlan(userId);
+    const plan = await FinancialPlan.findOneAndUpdate(
+      { userId },
+      { biweeklyIncomeAfterTaxCents },
       { new: true, runValidators: true }
     );
 
@@ -128,7 +147,7 @@ router.put('/settings', async (req: Request, res: Response) => {
       return;
     }
 
-    logger.info('Financial plan settings updated', { biweeklyIncomeAfterTax });
+    logger.info('Financial plan settings updated', { biweeklyIncomeAfterTaxCents });
     res.status(200).json(plan);
   } catch (error) {
     logger.error('Failed to update financial plan settings', { error: (error as Error).message });
@@ -152,8 +171,10 @@ router.post('/:section', async (req: Request, res: Response) => {
       return;
     }
 
-    const plan = await FinancialPlan.findByIdAndUpdate(
-      PLAN_ID,
+    const userId = req.session.userId!;
+    await getOrCreatePlan(userId);
+    const plan = await FinancialPlan.findOneAndUpdate(
+      { userId },
       { $push: { [section]: result.data } },
       { new: true, runValidators: true }
     );
@@ -192,8 +213,9 @@ router.put('/:section/:itemId', async (req: Request, res: Response) => {
       return acc;
     }, {});
 
+    const userId = req.session.userId!;
     const plan = await FinancialPlan.findOneAndUpdate(
-      { _id: PLAN_ID, [`${section}._id`]: itemId },
+      { userId, [`${section}._id`]: itemId },
       { $set: setFields },
       { new: true, runValidators: true }
     );
@@ -221,8 +243,9 @@ router.delete('/:section/:itemId', async (req: Request, res: Response) => {
       return;
     }
 
-    const plan = await FinancialPlan.findByIdAndUpdate(
-      PLAN_ID,
+    const userId = req.session.userId!;
+    const plan = await FinancialPlan.findOneAndUpdate(
+      { userId },
       { $pull: { [section]: { _id: itemId } } },
       { new: true }
     );

@@ -37,7 +37,7 @@ export class RegisterComponent {
     this.registerForm = this.fb.group({
       name: ['', [Validators.required]],
       email: ['', [Validators.required, Validators.email]],
-      password: ['', [Validators.required, Validators.minLength(6)]],
+      password: ['', [Validators.required, Validators.minLength(12), Validators.maxLength(128)]],
       confirmPassword: ['', [Validators.required]]
     }, {
       validators: this.passwordMatchValidator
@@ -56,19 +56,12 @@ export class RegisterComponent {
       
       this.authService.register({ name, email, password }).subscribe({
         next: () => {
-          this.authService.login(email, password).subscribe({
-            next: () => {
-              this.router.navigate(['/dashboard']);
-            },
-            error: (error) => {
-              this.error = 'Registration successful but login failed';
-              console.error('Login error:', error);
-            }
-          });
+          this.router.navigate(['/dashboard']);
         },
         error: (error) => {
-          this.error = 'Email already registered';
-          console.error('Registration error:', error);
+          this.error = error.status === 409
+            ? 'Email already registered'
+            : error.error?.error || 'Unable to create account. Please try again.';
         }
       });
     }

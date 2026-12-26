@@ -9,6 +9,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { InvestmentService } from '../../shared/services/investment.service';
+import { formatCad } from '../../shared/utils/currency';
 
 @Component({
   selector: 'app-investment-form',
@@ -32,7 +33,6 @@ export class InvestmentFormComponent implements OnInit {
   investmentId: string | null = null;
   isEditMode = false;
   accountTypes = ['RRSP', 'TFSA', 'FHSA', 'Savings'];
-  currentYear = new Date().getFullYear();
 
   constructor(
     private fb: FormBuilder,
@@ -44,8 +44,7 @@ export class InvestmentFormComponent implements OnInit {
       accountName: ['', Validators.required],
       accountType: ['', Validators.required],
       investedAmount: ['', [Validators.required, Validators.min(0)]],
-      currentValue: ['', [Validators.required, Validators.min(0)]],
-      yearInvestedAmount: [0, [Validators.required, Validators.min(0)]]
+      currentValue: ['', [Validators.required, Validators.min(0)]]
     });
   }
 
@@ -66,8 +65,7 @@ export class InvestmentFormComponent implements OnInit {
           accountName: investment.accountName,
           accountType: investment.accountType,
           investedAmount: investment.investedAmount,
-          currentValue: investment.currentValue,
-          yearInvestedAmount: investment.yearInvestedAmount ?? 0
+          currentValue: investment.currentValue
         });
       }
     });
@@ -76,11 +74,6 @@ export class InvestmentFormComponent implements OnInit {
   onSubmit(): void {
     if (this.investmentForm.valid) {
       const payload = this.investmentForm.value;
-
-      if (payload.yearInvestedAmount > payload.investedAmount) {
-        this.investmentForm.get('yearInvestedAmount')?.setErrors({ exceedsTotal: true });
-        return;
-      }
 
       if (this.isEditMode && this.investmentId) {
         this.investmentService.updateInvestment(this.investmentId, payload).subscribe({
@@ -113,10 +106,7 @@ export class InvestmentFormComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   formatPercentage(value: number): string {

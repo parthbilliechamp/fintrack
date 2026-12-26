@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
 
 import { InvestmentFormComponent } from './investment-form.component';
 
@@ -8,7 +10,8 @@ describe('InvestmentFormComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [InvestmentFormComponent]
+      imports: [InvestmentFormComponent],
+      providers: [provideHttpClient(), provideRouter([])]
     })
     .compileComponents();
 

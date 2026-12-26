@@ -12,6 +12,8 @@ import {
 import { AuthService } from './auth.service';
 import { LoggerService, ContextLogger } from './logger.service';
 import { environment } from '../../../environments/environment';
+import { formatCad } from '../utils/currency';
+import { parseCalendarDate, toCalendarDateString } from '../utils/calendar-date';
 
 @Injectable({
   providedIn: 'root'
@@ -51,7 +53,7 @@ export class ExpenseService {
     if (!user) return;
 
     this.logger.debug('Loading expenses from server');
-    this.http.get<Expense[]>(`${this.API_URL}/${user.id}`).pipe(
+    this.http.get<Expense[]>(this.API_URL).pipe(
       tap(expenses => {
         this.logger.info('Expenses loaded successfully', { count: expenses.length });
         this.expensesSubject.next(expenses);
@@ -77,7 +79,7 @@ export class ExpenseService {
   public getExpensesByMonth(year: number, month: number): Observable<Expense[]> {
     return this.expenses$.pipe(
       map(expenses => expenses.filter(expense => {
-        const expenseDate = new Date(expense.date);
+        const expenseDate = parseCalendarDate(expense.date);
         return expenseDate.getFullYear() === year && expenseDate.getMonth() === month;
       }))
     );
@@ -108,10 +110,10 @@ export class ExpenseService {
     this.logger.debug('Adding new expense', { category: expenseData.category, amount: expenseData.amount });
     const payload = {
       ...expenseData,
-      date: expenseData.date.toISOString()
+      date: toCalendarDateString(expenseData.date)
     };
 
-    return this.http.post<Expense>(`${this.API_URL}/${user.id}`, payload).pipe(
+    return this.http.post<Expense>(this.API_URL, payload).pipe(
       tap(newExpense => {
         this.logger.info('Expense added successfully', { expenseId: newExpense.id });
         const current = this.expensesSubject.value;
@@ -137,10 +139,10 @@ export class ExpenseService {
     this.logger.debug('Updating expense', { expenseId: id });
     const payload = {
       ...expenseData,
-      date: expenseData.date.toISOString()
+      date: toCalendarDateString(expenseData.date)
     };
 
-    return this.http.put<Expense>(`${this.API_URL}/${user.id}/${id}`, payload).pipe(
+    return this.http.put<Expense>(`${this.API_URL}/${id}`, payload).pipe(
       tap(updatedExpense => {
         this.logger.info('Expense updated successfully', { expenseId: id });
         const current = this.expensesSubject.value;
@@ -168,7 +170,7 @@ export class ExpenseService {
     }
 
     this.logger.debug('Deleting expense', { expenseId: id });
-    return this.http.delete<void>(`${this.API_URL}/${user.id}/${id}`).pipe(
+    return this.http.delete<void>(`${this.API_URL}/${id}`).pipe(
       tap(() => {
         this.logger.info('Expense deleted successfully', { expenseId: id });
         const current = this.expensesSubject.value;
@@ -191,7 +193,7 @@ export class ExpenseService {
       throw new Error('User not authenticated');
     }
 
-    let url = `${this.API_URL}/${user.id}/aggregates/monthly`;
+    let url = `${this.API_URL}/aggregates/monthly`;
     const params: string[] = [];
     if (year !== undefined) params.push(`year=${year}`);
     if (month !== undefined) params.push(`month=${month}`);
@@ -217,7 +219,7 @@ export class ExpenseService {
       throw new Error('User not authenticated');
     }
 
-    let url = `${this.API_URL}/${user.id}/aggregates/category`;
+    let url = `${this.API_URL}/aggregates/category`;
     const params: string[] = [];
     if (year !== undefined) params.push(`year=${year}`);
     if (month !== undefined) params.push(`month=${month}`);
@@ -243,7 +245,7 @@ export class ExpenseService {
       throw new Error('User not authenticated');
     }
 
-    let url = `${this.API_URL}/${user.id}/summary`;
+    let url = `${this.API_URL}/summary`;
     const params: string[] = [];
     if (year !== undefined) params.push(`year=${year}`);
     if (month !== undefined) params.push(`month=${month}`);
@@ -275,9 +277,6 @@ export class ExpenseService {
    * Format currency amount
    */
   public formatCurrency(amount: number): string {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD'
-    }).format(amount);
+    return formatCad(amount);
   }
 }

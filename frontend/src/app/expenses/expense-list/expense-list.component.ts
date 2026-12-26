@@ -12,6 +12,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { FormsModule } from '@angular/forms';
 import { ExpenseService } from '../../shared/services/expense.service';
 import { Expense } from '../../shared/interfaces/expense.interface';
+import { parseCalendarDate } from '../../shared/utils/calendar-date';
 
 @Component({
   selector: 'app-expense-list',
@@ -125,7 +126,7 @@ export class ExpenseListComponent implements OnInit {
   }
 
   formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleDateString('en-US', {
+    return parseCalendarDate(dateString).toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric'

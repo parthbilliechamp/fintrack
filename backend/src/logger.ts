@@ -113,16 +113,6 @@ const logger = new Logger();
 // Express middleware for request logging
 export const requestLogger = (req: Request, res: Response, next: NextFunction): void => {
   const startTime = Date.now();
-  
-  // Log request received
-  logger.debug(`Incoming request: ${req.method} ${req.originalUrl}`, {
-    headers: {
-      'content-type': req.get('content-type'),
-      'user-agent': req.get('user-agent')
-    },
-    query: Object.keys(req.query).length > 0 ? req.query : undefined,
-    body: req.body && Object.keys(req.body).length > 0 ? '[REDACTED]' : undefined
-  });
 
   // Capture response
   res.on('finish', () => {

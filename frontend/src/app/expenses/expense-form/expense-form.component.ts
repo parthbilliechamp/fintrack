@@ -15,6 +15,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Observable, startWith, map } from 'rxjs';
 import { ExpenseService } from '../../shared/services/expense.service';
 import { Expense, ExpenseCategory } from '../../shared/interfaces/expense.interface';
+import { parseCalendarDate } from '../../shared/utils/calendar-date';
 
 @Component({
   selector: 'app-expense-form',
@@ -104,7 +105,7 @@ export class ExpenseFormComponent implements OnInit {
         this.expenseForm.patchValue({
           category: expense.category,
           details: expense.details,
-          date: new Date(expense.date),
+          date: parseCalendarDate(expense.date),
           amount: expense.amount
         });
       }

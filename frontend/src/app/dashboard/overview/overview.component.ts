@@ -12,11 +12,12 @@ import { ExpenseService } from '../../shared/services/expense.service';
 import { InvestmentService } from '../../shared/services/investment.service';
 import { FinancialPlanService } from '../../shared/services/financial-plan.service';
 import { Expense } from '../../shared/interfaces/expense.interface';
-import { Investment } from '../../shared/interfaces/investment.interface';
+import { ContributionStatus, Investment } from '../../shared/interfaces/investment.interface';
+import { formatCad } from '../../shared/utils/currency';
+import { parseCalendarDate } from '../../shared/utils/calendar-date';
 
 interface OverviewStats {
   userName: string;
-  netWorth: number;
   currentMonthExpense: number;
   portfolioGrowthPercentage: number;
   portfolioGain: number;
@@ -74,7 +75,6 @@ export class OverviewComponent implements OnInit, OnDestroy {
 
   stats: OverviewStats = {
     userName: '',
-    netWorth: 0,
     currentMonthExpense: 0,
     portfolioGrowthPercentage: 0,
     portfolioGain: 0,
@@ -127,12 +127,12 @@ export class OverviewComponent implements OnInit, OnDestroy {
       this.expenseService.expenses$,
       this.investmentService.investments$,
       this.financialPlanService.getFinancialPlan(),
-      this.investmentService.contributionLimits$
+      this.investmentService.getContributionStatus(currentYear)
     ]).pipe(
       takeUntil(this.destroy$),
-      map(([expenses, investments, plan, limits]) => {
+      map(([expenses, investments, plan, contributionStatus]) => {
         const monthExpenses = expenses.filter(e => {
-          const d = new Date(e.date);
+          const d = parseCalendarDate(e.date);
           return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
         });
 
@@ -144,7 +144,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
         const portfolioGrowthPercentage = totalInvestedValue > 0 ? (portfolioGain / totalInvestedValue) * 100 : 0;
 
         const biweeklyIncome = plan?.biweeklyIncomeAfterTax ?? 0;
-        const monthlyIncome = biweeklyIncome * 2;
+        const monthlyIncome = biweeklyIncome * 26 / 12;
         const savingsRate = monthlyIncome > 0
           ? Math.max(0, Math.min(100, ((monthlyIncome - monthlyExpenseTotal) / monthlyIncome) * 100))
           : 0;
@@ -153,9 +153,8 @@ export class OverviewComponent implements OnInit, OnDestroy {
           monthExpenses,
           monthlyExpenseTotal,
           investments,
-          limits,
+          contributionStatus,
           currentYear,
-          netWorth: totalInvestmentsValue,
           portfolioValue: totalInvestmentsValue,
           totalInvested: totalInvestedValue,
           portfolioGain,
@@ -168,7 +167,6 @@ export class OverviewComponent implements OnInit, OnDestroy {
       })
     ).subscribe(data => {
       this.stats.currentMonthExpense = data.monthlyExpenseTotal;
-      this.stats.netWorth = data.netWorth;
       this.stats.portfolioValue = data.portfolioValue;
       this.stats.totalInvested = data.totalInvested;
       this.stats.portfolioGain = data.portfolioGain;
@@ -182,7 +180,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
         .slice(0, 5);
       this.portfolioRows = this.buildPortfolioRows(data.investments);
-      this.contributionRoom = this.buildContributionRoom(data.investments, data.limits, data.currentYear);
+      this.contributionRoom = this.buildContributionRoom(data.contributionStatus);
 
       this.loading = false;
     });
@@ -226,24 +224,15 @@ export class OverviewComponent implements OnInit, OnDestroy {
       }));
   }
 
-  private buildContributionRoom(investments: Investment[], limits: any[], year: number): RoomRow[] {
-    const types = ['RRSP', 'TFSA', 'FHSA'];
-    return types.map(type => {
-      const used = investments
-        .filter(i => i.accountType === type)
-        .reduce((s, i) => s + (i.yearInvestedAmount ?? 0), 0);
-      const limitEntry = limits.find(l => l.accountType === type && l.year === year);
-      const limit = limitEntry?.limit ?? 0;
-      const remaining = limit - used;
-      return {
-        accountType: type,
-        used,
-        limit,
-        remaining,
-        percentage: limit > 0 ? Math.min(100, (used / limit) * 100) : 0,
-        icon: this.getAccountIcon(type)
-      };
-    }).filter(r => r.limit > 0 || r.used > 0);
+  private buildContributionRoom(status: ContributionStatus[]): RoomRow[] {
+    return status.map(item => ({
+      accountType: item.accountType,
+      used: item.used,
+      limit: item.limit,
+      remaining: item.overLimit ? -(item.used - item.limit) : item.remaining,
+      percentage: item.limit > 0 ? Math.min(100, (item.used / item.limit) * 100) : 0,
+      icon: this.getAccountIcon(item.accountType)
+    })).filter(row => row.limit > 0 || row.used > 0);
   }
 
   getAccountIcon(accountType: string): string {
@@ -274,25 +263,15 @@ export class OverviewComponent implements OnInit, OnDestroy {
   }
 
   formatCurrency(value: number): string {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(value);
+    return formatCad(value, true);
   }
 
   formatCurrencyPrecise(value: number): string {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    }).format(value);
+    return formatCad(value);
   }
 
   formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return parseCalendarDate(dateString).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
 
   getCurrentMonthName(): string {

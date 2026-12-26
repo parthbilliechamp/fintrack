@@ -8,6 +8,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { InvestmentService } from '../../shared/services/investment.service';
 import { Investment } from '../../shared/interfaces/investment.interface';
+import { formatCad } from '../../shared/utils/currency';
 
 @Component({
   selector: 'app-investment-list',
@@ -28,23 +29,19 @@ export class InvestmentListComponent implements OnInit {
     'accountName',
     'accountType',
     'investedAmount',
-    'currentValue',
-    'yearInvestedAmount'
+    'currentValue'
   ];
   displayedColumns: string[] = [
     'accountName',
     'accountType',
     'investedAmount',
     'currentValue',
-    'yearInvestedAmount',
     'actions'
   ];
   investments: Investment[] = [];
-  accountTypeTotals: Record<string, { invested: number; current: number; yearInvested: number }> = {};
+  accountTypeTotals: Record<string, { invested: number; current: number }> = {};
   totalInvested = 0;
   totalCurrent = 0;
-  totalYearInvested = 0;
-  currentYear = new Date().getFullYear();
   activeTab: 'overview' | 'accounts' = 'overview';
 
   constructor(
@@ -67,36 +64,26 @@ export class InvestmentListComponent implements OnInit {
     this.accountTypeTotals = {};
     this.totalInvested = 0;
     this.totalCurrent = 0;
-    this.totalYearInvested = 0;
 
     this.investments.forEach(investment => {
-      const yearInvested = investment.yearInvestedAmount ?? 0;
-
       if (!this.accountTypeTotals[investment.accountType]) {
         this.accountTypeTotals[investment.accountType] = {
           invested: 0,
-          current: 0,
-          yearInvested: 0
+          current: 0
         };
       }
 
       this.accountTypeTotals[investment.accountType].invested += investment.investedAmount;
       this.accountTypeTotals[investment.accountType].current += investment.currentValue;
-      this.accountTypeTotals[investment.accountType].yearInvested += yearInvested;
 
       this.totalInvested += investment.investedAmount;
       this.totalCurrent += investment.currentValue;
-      this.totalYearInvested += yearInvested;
     });
   }
 
   calculateGrowth(invested: number, current: number): number {
     if (invested === 0) return 0;
     return ((current - invested) / invested) * 100;
-  }
-
-  getYearInvested(investment: Investment): number {
-    return investment.yearInvestedAmount ?? 0;
   }
 
   getAccountIcon(accountType: string): string {
@@ -139,10 +126,7 @@ export class InvestmentListComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return amount.toLocaleString('en-US', {
-      style: 'currency',
-      currency: 'CAD'
-    });
+    return formatCad(amount);
   }
 
   formatPercentage(value: number): string {

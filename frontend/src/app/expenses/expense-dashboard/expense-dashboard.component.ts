@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewChild, ElementRef, AfterViewChecked, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewChecked, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -31,7 +31,7 @@ Chart.register(...registerables);
     MatFormFieldModule
   ]
 })
-export class ExpenseDashboardComponent implements OnInit, AfterViewChecked {
+export class ExpenseDashboardComponent implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('monthlyChart') monthlyChartRef!: ElementRef<HTMLCanvasElement>;
   @ViewChild('categoryChart') categoryChartRef!: ElementRef<HTMLCanvasElement>;
 
@@ -73,6 +73,13 @@ export class ExpenseDashboardComponent implements OnInit, AfterViewChecked {
         this.updateCategoryChart(this.categoryData);
       }
     }
+  }
+
+  ngOnDestroy(): void {
+    this.monthlyChart?.destroy();
+    this.categoryChart?.destroy();
+    this.monthlyChart = null;
+    this.categoryChart = null;
   }
 
   loadDashboardData(): void {
