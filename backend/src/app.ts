@@ -7,13 +7,14 @@ import authRoutes from './routes/auth';
 import expenseRoutes from './routes/expenses';
 import investmentRoutes from './routes/investments';
 import financialPlanRoutes from './routes/financialPlan';
+import { getSessionCookieSettings, SessionCookieSameSite } from './utils/session-cookie';
 
 export interface AppOptions {
   sessionStore: Store;
   sessionSecret?: string;
   corsOrigins?: string[];
   cookieSecure?: boolean;
-  cookieSameSite?: 'lax' | 'strict' | 'none';
+  cookieSameSite?: SessionCookieSameSite;
 }
 
 export function configuredCorsOrigins(): string[] {
@@ -37,9 +38,16 @@ export function createApp(options: AppOptions): Express {
     ? secret
     : 'development-only-session-secret-change-before-deploy';
   const origins = options.corsOrigins ?? configuredCorsOrigins();
+  const defaultCookieSettings = getSessionCookieSettings();
+  const cookieSecure = options.cookieSecure ?? defaultCookieSettings.secure;
+  const cookieSameSite = options.cookieSameSite ?? defaultCookieSettings.sameSite;
+
+  if ((process.env.NODE_ENV === 'production' || cookieSameSite === 'none') && !cookieSecure) {
+    throw new Error('Secure session cookies are required for production and SameSite=None');
+  }
 
   const app = express();
-  if (options.cookieSecure ?? process.env.NODE_ENV === 'production') {
+  if (cookieSecure) {
     app.set('trust proxy', 1);
   }
 
@@ -58,8 +66,8 @@ export function createApp(options: AppOptions): Express {
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: options.cookieSecure ?? process.env.NODE_ENV === 'production',
-      sameSite: options.cookieSameSite ?? (process.env.NODE_ENV === 'production' ? 'none' : 'lax'),
+      secure: cookieSecure,
+      sameSite: cookieSameSite,
       maxAge: 1000 * 60 * 60 * 24 * 7
     }
   }));

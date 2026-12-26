@@ -147,6 +147,25 @@ Before you begin, ensure you have the following installed:
    development only. Production requires a secure cookie and explicit frontend
    origin; do not use the development session secret.
 
+### Netlify + Render deployment
+
+For the deployed frontend at `https://fintrack-360.netlify.app`, configure these
+Render environment variables:
+
+```text
+NODE_ENV=production
+CORS_ORIGINS=https://fintrack-360.netlify.app
+SESSION_COOKIE_SECURE=true
+SESSION_COOKIE_SAME_SITE=none
+SESSION_SECRET=<a unique random value of at least 32 characters>
+MONGODB_URI=<your persistent MongoDB connection URI>
+```
+
+`CORS_ORIGINS` must be the exact site origin (scheme and hostname, without a
+trailing slash). Add any other required frontend origins as comma-separated
+exact origins. Do not include credentials or database connection strings in
+source control.
+
 ## 🏃 Running the Application
 
 ### Start the Backend Server

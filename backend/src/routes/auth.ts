@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { User } from '../database/models';
 import { issueCsrfToken } from '../middleware/csrf';
 import logger from '../logger';
+import { getSessionCookieSettings } from '../utils/session-cookie';
 
 const router = Router();
 const sessionSecret = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32
@@ -146,10 +147,11 @@ router.post('/logout', (req: Request, res: Response) => {
       res.status(500).json({ code: 'INTERNAL_ERROR', error: 'Logout failed' });
       return;
     }
+    const cookieSettings = getSessionCookieSettings();
     res.clearCookie('fintrack.sid', {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: (process.env.SESSION_COOKIE_SAME_SITE as 'lax' | 'strict' | 'none') || 'lax',
+      secure: cookieSettings.secure,
+      sameSite: cookieSettings.sameSite,
       path: '/'
     });
     res.status(204).end();
